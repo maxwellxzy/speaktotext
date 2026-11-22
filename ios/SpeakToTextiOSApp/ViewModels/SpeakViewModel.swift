@@ -56,6 +56,9 @@ public final class SpeakViewModel: ObservableObject {
     @Published public private(set) var presets: [PresetSummary] = PresetSummary.builtinDefaults
 
     // MARK: - Voice Input & Echo State
+    @Published public private(set) var recognitionLocation: RecognitionLocation
+    @Published public let isIOS26OrLater: Bool
+    @Published public let onDeviceCapabilityLabel: String
     @Published public var talkMode: TalkMode = .hold
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var isCancellingSwipe: Bool = false
@@ -74,8 +77,12 @@ public final class SpeakViewModel: ObservableObject {
     // MARK: - Private Services
     private let tcpClient = PeerTCPClient()
     private let audioEngine = LowLatencyAudioEngine()
+    private let onDeviceSpeechEngine = IOSOnDeviceSpeechEngine()
     private let streamGateLock = NSLock()
     private nonisolated(unsafe) var isStreamingAudio: Bool = false
+    private var activeSessionID: UUID?
+    private var activeSessionLocation: RecognitionLocation = .desktopAudio
+    private var lastSentPartialPair: (String, String)?
     private var recordingTimer: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var recordingStartDate: Date?
@@ -86,10 +93,21 @@ public final class SpeakViewModel: ObservableObject {
         static let manualPort = "speaktotext.ios.manualPort"
         static let pairingToken = "speaktotext.ios.pairingToken"
         static let talkMode = "speaktotext.ios.talkMode"
+        static let recognitionLocation = "speaktotext.ios.recognitionLocation"
     }
 
     public init() {
+        let os26Plus = IOSOnDeviceSpeechEngine.isIOS26OrLater
+        self.isIOS26OrLater = os26Plus
+        self.onDeviceCapabilityLabel = os26Plus
+            ? "检测到 iOS 26+ · 默认启用本机 \(IOSOnDeviceSpeechEngine.activeSource.displayName)"
+            : "当前系统低于 iOS 26 · 默认传 20ms 语音给电脑识别"
+        self.recognitionLocation = RecognitionRouting.defaultLocation(isIOS26OrLater: os26Plus)
+
         loadPersistedState()
+        self.echoStatus = self.recognitionLocation == .onDevice
+            ? "准备就绪 · \(IOSOnDeviceSpeechEngine.activeSource.displayName) 直传"
+            : "准备就绪 · 20ms 低延迟采音"
         bindServices()
         discoveryBrowser.start()
     }
@@ -197,6 +215,10 @@ public final class SpeakViewModel: ObservableObject {
            let mode = TalkMode(rawValue: talkRaw) {
             talkMode = mode
         }
+        if let locRaw = defaults.string(forKey: DefaultsKey.recognitionLocation),
+           let location = RecognitionLocation(rawValue: locRaw) {
+            recognitionLocation = location
+        }
         if let data = defaults.data(forKey: DefaultsKey.recentMac),
            let record = try? JSONDecoder().decode(RecentMacRecord.self, from: data) {
             recentMac = record
@@ -223,6 +245,18 @@ public final class SpeakViewModel: ObservableObject {
         }
         talkMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.talkMode)
+    }
+
+    public func setRecognitionLocation(_ location: RecognitionLocation) {
+        guard recognitionLocation != location else { return }
+        if isRecording {
+            cancelActiveRecording()
+        }
+        recognitionLocation = location
+        UserDefaults.standard.set(location.rawValue, forKey: DefaultsKey.recognitionLocation)
+        echoStatus = location == .onDevice
+            ? "准备就绪 · \(IOSOnDeviceSpeechEngine.activeSource.displayName) 直传"
+            : "准备就绪 · 20ms 低延迟采音"
     }
 
     // MARK: - Connection Actions
@@ -370,12 +404,23 @@ public final class SpeakViewModel: ObservableObject {
 
     public func cancelActiveRecording() {
         guard isRecording else { return }
+        let sessionLocation = activeSessionLocation
+        activeSessionID = nil
+        lastSentPartialPair = nil
         streamGateLock.withLock { isStreamingAudio = false }
         isRecording = false
         isCancellingSwipe = false
         stopRecordingTimer()
-        _ = audioEngine.stop(flushRemainder: false)
         audioLevel = 0
+
+        if sessionLocation == .desktopAudio {
+            _ = audioEngine.stop(flushRemainder: false)
+        } else {
+            let engine = onDeviceSpeechEngine
+            Task {
+                await engine.cancel()
+            }
+        }
         tcpClient.sendFrame(type: .audioCancel)
 
         committedText = ""
@@ -391,19 +436,47 @@ public final class SpeakViewModel: ObservableObject {
 
     private func finishActiveRecording() {
         guard isRecording else { return }
+        let sessionID = activeSessionID
+        let sessionLocation = activeSessionLocation
         streamGateLock.withLock { isStreamingAudio = false }
         isRecording = false
         isCancellingSwipe = false
         stopRecordingTimer()
-        if let tail = audioEngine.stop(flushRemainder: true), !tail.isEmpty {
-            tcpClient.sendAudioPCM(tail)
-        }
         audioLevel = 0
-        tcpClient.sendFrame(type: .audioEnd)
-        echoStatus = aiEnabled ? "AI 后处理中…" : "正在定稿…"
 
         let impact = UIImpactFeedbackGenerator(style: .light)
         impact.impactOccurred()
+
+        if sessionLocation == .desktopAudio {
+            activeSessionID = nil
+            if let tail = audioEngine.stop(flushRemainder: true), !tail.isEmpty {
+                tcpClient.sendAudioPCM(tail)
+            }
+            tcpClient.sendFrame(type: .audioEnd)
+            echoStatus = aiEnabled ? "AI 后处理中…" : "正在定稿…"
+        } else {
+            echoStatus = aiEnabled ? "本机定稿 · AI 后处理中…" : "正在定稿上屏…"
+            let engine = onDeviceSpeechEngine
+            let client = tcpClient
+            Task { @MainActor [weak self] in
+                do {
+                    let finalRecognized = try await engine.finish()
+                    guard let self, self.activeSessionID == sessionID else { return }
+                    self.activeSessionID = nil
+                    let textToSend = finalRecognized.isEmpty
+                        ? (self.committedText + self.volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
+                        : finalRecognized
+                    self.committedText = textToSend
+                    self.volatileText = ""
+                    client.sendJSON(type: .clientTextFinal, value: ClientTextFinalPayload(text: textToSend))
+                } catch {
+                    guard let self, self.activeSessionID == sessionID else { return }
+                    self.activeSessionID = nil
+                    let fallback = (self.committedText + self.volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
+                    client.sendJSON(type: .clientTextFinal, value: ClientTextFinalPayload(text: fallback))
+                }
+            }
+        }
     }
 
     private func startRecordingSession() {
@@ -414,6 +487,12 @@ public final class SpeakViewModel: ObservableObject {
         }
         guard !isRecording else { return }
 
+        let sessionID = UUID()
+        let sessionLocation = recognitionLocation
+        activeSessionID = sessionID
+        activeSessionLocation = sessionLocation
+        lastSentPartialPair = nil
+
         errorBanner = nil
         committedText = ""
         volatileText = ""
@@ -423,41 +502,111 @@ public final class SpeakViewModel: ObservableObject {
         lastLatencyMs = nil
         isCancellingSwipe = false
 
-        let startPayload = AudioStartPayload(
-            sampleRate: AudioPCMChunker.sampleRate,
-            channels: AudioPCMChunker.channels,
-            bitDepth: AudioPCMChunker.bitDepth,
-            speechMode: speechMode.rawValue,
-            liveInject: liveInject,
-            aiEnabled: aiEnabled,
-            presetId: activePresetId,
-            noiseMode: noiseMode.rawValue
-        )
-
         isRecording = true
-        streamGateLock.withLock { isStreamingAudio = true }
         recordingStartDate = Date()
         recordingElapsedSec = 0
-        echoStatus = "正在采集 16kHz PCM…"
         startRecordingTimer()
 
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
 
-        tcpClient.sendJSON(type: .audioStart, value: startPayload)
+        if sessionLocation == .desktopAudio {
+            echoStatus = "正在采集 16kHz PCM…"
+            streamGateLock.withLock { isStreamingAudio = true }
 
-        let activeNoiseMode = noiseMode
-        Task {
-            do {
-                try await audioEngine.start(noiseMode: activeNoiseMode)
-            } catch {
-                await MainActor.run {
-                    self.streamGateLock.withLock { self.isStreamingAudio = false }
-                    self.isRecording = false
-                    self.stopRecordingTimer()
-                    self.tcpClient.sendFrame(type: .audioCancel)
-                    self.errorBanner = error.localizedDescription
-                    self.echoStatus = "麦克风采集启动失败"
+            let startPayload = AudioStartPayload(
+                sampleRate: AudioPCMChunker.sampleRate,
+                channels: AudioPCMChunker.channels,
+                bitDepth: AudioPCMChunker.bitDepth,
+                speechMode: speechMode.rawValue,
+                liveInject: liveInject,
+                aiEnabled: aiEnabled,
+                presetId: activePresetId,
+                noiseMode: noiseMode.rawValue
+            )
+            tcpClient.sendJSON(type: .audioStart, value: startPayload)
+
+            let activeNoiseMode = noiseMode
+            Task {
+                do {
+                    try await audioEngine.start(noiseMode: activeNoiseMode)
+                } catch {
+                    await MainActor.run {
+                        guard self.activeSessionID == sessionID else { return }
+                        self.activeSessionID = nil
+                        self.streamGateLock.withLock { self.isStreamingAudio = false }
+                        self.isRecording = false
+                        self.stopRecordingTimer()
+                        self.tcpClient.sendFrame(type: .audioCancel)
+                        self.errorBanner = error.localizedDescription
+                        self.echoStatus = "麦克风采集启动失败"
+                    }
+                }
+            }
+        } else {
+            echoStatus = "本机实时转写中…"
+            streamGateLock.withLock { isStreamingAudio = false }
+
+            let startPayload = ClientTextStartPayload(
+                speechMode: speechMode.rawValue,
+                liveInject: liveInject,
+                aiEnabled: aiEnabled,
+                presetId: activePresetId,
+                source: IOSOnDeviceSpeechEngine.activeSource.rawValue
+            )
+            tcpClient.sendJSON(type: .clientTextStart, value: startPayload)
+
+            let activeSpeechMode = speechMode
+            let activeNoiseMode = noiseMode
+            let engine = onDeviceSpeechEngine
+            let client = tcpClient
+
+            Task {
+                do {
+                    _ = try await engine.start(
+                        speechMode: activeSpeechMode,
+                        noiseMode: activeNoiseMode,
+                        onPartial: { [weak self] committed, volatile in
+                            Task { @MainActor [weak self] in
+                                guard let self,
+                                      self.activeSessionID == sessionID,
+                                      self.isRecording,
+                                      !self.isCancellingSwipe else { return }
+                                if let last = self.lastSentPartialPair, last.0 == committed && last.1 == volatile {
+                                    return
+                                }
+                                self.lastSentPartialPair = (committed, volatile)
+                                self.committedText = committed
+                                self.volatileText = volatile
+                                client.sendJSON(
+                                    type: .clientTextPartial,
+                                    value: ClientTextPartialPayload(committed: committed, volatile: volatile)
+                                )
+                            }
+                        },
+                        onAudioLevel: { [weak self] level in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeSessionID == sessionID, self.isRecording else { return }
+                                self.audioLevel = level
+                            }
+                        },
+                        onInterruption: { [weak self] interruption in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeSessionID == sessionID else { return }
+                                self.handleAudioInterruption(interruption)
+                            }
+                        }
+                    )
+                } catch {
+                    await MainActor.run {
+                        guard self.activeSessionID == sessionID else { return }
+                        self.activeSessionID = nil
+                        self.isRecording = false
+                        self.stopRecordingTimer()
+                        self.tcpClient.sendFrame(type: .audioCancel)
+                        self.errorBanner = error.localizedDescription
+                        self.echoStatus = "本机语音识别启动失败"
+                    }
                 }
             }
         }
@@ -467,12 +616,18 @@ public final class SpeakViewModel: ObservableObject {
         switch event {
         case .began:
             if isRecording {
-                streamGateLock.withLock { isStreamingAudio = false }
-                isRecording = false
-                isCancellingSwipe = false
-                stopRecordingTimer()
-                tcpClient.sendFrame(type: .audioEnd)
-                echoStatus = "已被系统来电 / Siri 打断并定稿"
+                if activeSessionLocation == .onDevice {
+                    finishActiveRecording()
+                    echoStatus = "已被系统来电 / Siri 打断并定稿"
+                } else {
+                    streamGateLock.withLock { isStreamingAudio = false }
+                    activeSessionID = nil
+                    isRecording = false
+                    isCancellingSwipe = false
+                    stopRecordingTimer()
+                    tcpClient.sendFrame(type: .audioEnd)
+                    echoStatus = "已被系统来电 / Siri 打断并定稿"
+                }
             }
         case .ended:
             break
@@ -504,10 +659,16 @@ public final class SpeakViewModel: ObservableObject {
             if case .disconnected(let reason) = newState {
                 if isRecording {
                     streamGateLock.withLock { isStreamingAudio = false }
+                    activeSessionID = nil
                     isRecording = false
                     isCancellingSwipe = false
                     stopRecordingTimer()
-                    _ = audioEngine.stop(flushRemainder: false)
+                    if activeSessionLocation == .desktopAudio {
+                        _ = audioEngine.stop(flushRemainder: false)
+                    } else {
+                        let engine = onDeviceSpeechEngine
+                        Task { await engine.cancel() }
+                    }
                 }
                 if let reason, !reason.isEmpty {
                     connectionError = reason

@@ -17,7 +17,8 @@ public struct VoiceInputView: View {
 
             Divider()
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
+                recognitionLocationSegment
                 speechModeSegment
                 timingAndNoiseControls
                 presetChipsStrip
@@ -117,6 +118,41 @@ public struct VoiceInputView: View {
         switch viewModel.connectionState {
         case .connected: return Color(red: 0.08, green: 0.50, blue: 0.24)
         case .connecting, .authenticating, .disconnected: return Color(red: 0.71, green: 0.33, blue: 0.04)
+        }
+    }
+
+    // MARK: - Recognition Location Switcher (iOS 26+ On-Device vs Desktop Audio)
+
+    private var recognitionLocationSegment: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 3) {
+                ForEach(RecognitionLocation.allCases) { location in
+                    let isSelected = viewModel.recognitionLocation == location
+                    Button {
+                        viewModel.setRecognitionLocation(location)
+                    } label: {
+                        Text(location.displayName)
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isSelected ? Color(.systemBackground) : Color.clear)
+                                    .shadow(color: isSelected ? Color.black.opacity(0.08) : .clear, radius: 2, y: 1)
+                            )
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(Color(.tertiarySystemFill))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            Text(viewModel.onDeviceCapabilityLabel)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
         }
     }
 
@@ -323,7 +359,9 @@ public struct VoiceInputView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
-                Text("16kHz · 16bit · Mono (640B/帧)")
+                Text(viewModel.recognitionLocation == .onDevice
+                     ? "端侧直传文字 (0x30~0x32 · 语音突显)"
+                     : "16kHz · 16bit · Mono (640B/帧)")
                 Spacer()
                 Text(viewModel.liveInject ? "实时直输" : "松手上屏")
             }

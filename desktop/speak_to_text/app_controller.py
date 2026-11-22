@@ -32,6 +32,9 @@ from .latency import LatencyHistoryTracker, LatencyMetrics
 from .protocol.messages import (
     AudioStartPayload,
     AuthOKPayload,
+    ClientTextFinalPayload,
+    ClientTextPartialPayload,
+    ClientTextStartPayload,
     ProtocolConstants,
     SyncConfigPayload,
     TextAIDeltaPayload,
@@ -134,6 +137,8 @@ class AppController:
         self._differ = LiveTextDiffer()
         self._active_engine: ASREngine | None = None
         self._session_active = False
+        self._client_text_mode = False
+        self._client_text_source = ""
         self._session_speech_mode = SpeechMode.ZH_TO_ZH
         self._session_noise_mode = NoiseMode.OFF
         self._session_live_inject = True
@@ -165,6 +170,9 @@ class AppController:
                 on_audio_pcm=self._on_audio_pcm,
                 on_audio_end=self._on_audio_end,
                 on_audio_cancel=self._on_audio_cancel,
+                on_client_text_start=self._on_client_text_start,
+                on_client_text_partial=self._on_client_text_partial,
+                on_client_text_final=self._on_client_text_final,
                 on_error=self._on_server_error,
             ),
             port=self.config.tcp_port,
@@ -661,6 +669,7 @@ class AppController:
             return
 
         self._session_active = False
+        self._client_text_mode = False
         engine = self._active_engine
         self._active_engine = None
         if engine is not None:
@@ -675,6 +684,113 @@ class AppController:
 
         self.snapshot.hud = HUDViewState(kind="hidden")
         self._notify()
+
+    async def _on_client_text_start(self, start: ClientTextStartPayload) -> None:
+        if self._hud_hide_task and not self._hud_hide_task.done():
+            self._hud_hide_task.cancel()
+
+        # Skip local/cloud ASR & denoiser initialization completely for on-device client text mode.
+        self._active_engine = None
+        self._session_active = True
+        self._client_text_mode = True
+        self._client_text_source = start.source
+        self._differ.reset()
+        self._latest_partial_text = ""
+        self._session_start_ns = time.monotonic_ns()
+        self._asr_start_ms = 0
+        self._first_pcm_ns = None
+        self._first_speech_pcm_ns = None
+        self._first_char_ns = None
+
+        try:
+            self._session_speech_mode = SpeechMode(start.speechMode)
+        except ValueError:
+            self._session_speech_mode = SpeechMode.ZH_TO_ZH
+
+        self._session_live_inject = start.liveInject
+        self._session_ai_enabled = start.aiEnabled
+        self._session_preset_id = start.presetId or self.preset_store.active_preset_id
+        self._update_listening_hud(source_text="", level=0.25)
+
+    async def _on_client_text_partial(self, partial: ClientTextPartialPayload) -> None:
+        if not self._session_active or not self._client_text_mode:
+            return
+        full_text = partial.full_text.strip()
+        if not full_text:
+            return
+
+        if self._first_char_ns is None:
+            self._first_char_ns = time.monotonic_ns()
+        self._latest_partial_text = full_text
+
+        if self._session_live_inject and not self._session_ai_enabled:
+            diff = self._differ.diff(full_text)
+            if diff.backspace_count > 0 or diff.append_text:
+                self.text_injector.apply_diff(diff.backspace_count, diff.append_text)
+
+        self._update_listening_hud(source_text=full_text, level=0.45)
+
+    async def _on_client_text_final(self, final_msg: ClientTextFinalPayload) -> None:
+        if not self._session_active or not self._client_text_mode:
+            return
+
+        self._session_active = False
+        self._client_text_mode = False
+        end_ns = time.monotonic_ns()
+        final_raw = final_msg.text.strip() or self._latest_partial_text
+
+        if not final_raw:
+            self.snapshot.hud = HUDViewState(kind="hidden")
+            await self.server.send_final(
+                TextFinalPayload(raw="", translated="", final="", injected=False, totalMs=0)
+            )
+            self._notify()
+            return
+
+        if self._session_ai_enabled:
+            self._record_metrics(
+                engine_name="手机端转写",
+                finalize_ms=0,
+                inject_ms=0,
+                total_ms=LatencyMetrics.elapsed_ms(self._session_start_ns, end_ns),
+            )
+            await self._run_ai_postprocess(final_raw, self._session_preset_id, send_to_client=True)
+            return
+
+        inject_start = time.monotonic_ns()
+        if self._session_live_inject:
+            diff = self._differ.diff(final_raw)
+            if diff.backspace_count > 0 or diff.append_text:
+                self.text_injector.apply_diff(diff.backspace_count, diff.append_text)
+        else:
+            self.text_injector.inject_text(final_raw)
+        inject_ms = LatencyMetrics.elapsed_ms(inject_start, time.monotonic_ns())
+        total_ms = LatencyMetrics.elapsed_ms(end_ns, time.monotonic_ns())
+
+        self._record_metrics(
+            engine_name="手机端转写",
+            finalize_ms=0,
+            inject_ms=inject_ms,
+            total_ms=total_ms,
+        )
+        self._record_history(final_raw, self._session_speech_mode)
+
+        await self.server.send_final(
+            TextFinalPayload(
+                raw=final_raw,
+                translated="",
+                final=final_raw,
+                injected=True,
+                totalMs=total_ms,
+            )
+        )
+        self.snapshot.hud = HUDViewState(
+            kind="done",
+            done_title="已输入",
+            done_subtitle=f"手机端转写 · {total_ms}ms",
+        )
+        self._notify()
+        self._schedule_hud_hide(1.5)
 
     async def _run_ai_postprocess(self, raw_text: str, preset_id: str, send_to_client: bool) -> None:
         self.ensure_keys_loaded()

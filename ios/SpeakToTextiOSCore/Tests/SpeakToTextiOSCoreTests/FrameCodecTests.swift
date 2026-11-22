@@ -126,6 +126,9 @@ struct FrameCodecTests {
         #expect(MsgType.textFinal.rawValue == 0x12)
         #expect(MsgType.error.rawValue == 0x13)
         #expect(MsgType.syncConfig.rawValue == 0x20)
+        #expect(MsgType.clientTextStart.rawValue == 0x30)
+        #expect(MsgType.clientTextPartial.rawValue == 0x31)
+        #expect(MsgType.clientTextFinal.rawValue == 0x32)
         #expect(MsgType.heartbeat.rawValue == 0x7F)
     }
 }

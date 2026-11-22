@@ -27,6 +27,9 @@ public enum MsgType: UInt8, Sendable, Equatable, Hashable {
     case error = 0x13
 
     case syncConfig = 0x20
+    case clientTextStart = 0x30
+    case clientTextPartial = 0x31
+    case clientTextFinal = 0x32
     case heartbeat = 0x7F
 }
 
@@ -217,5 +220,45 @@ public struct PairingQRPayload: Codable, Sendable, Equatable {
         self.host = host
         self.port = port
         self.token = token
+    }
+}
+
+public struct ClientTextStartPayload: Codable, Sendable, Equatable {
+    public let speechMode: String
+    public let liveInject: Bool
+    public let aiEnabled: Bool
+    public let presetId: String?
+    public let source: String?
+
+    public init(
+        speechMode: String,
+        liveInject: Bool,
+        aiEnabled: Bool,
+        presetId: String? = nil,
+        source: String? = nil
+    ) {
+        self.speechMode = speechMode
+        self.liveInject = liveInject
+        self.aiEnabled = aiEnabled
+        self.presetId = presetId
+        self.source = source
+    }
+}
+
+public struct ClientTextPartialPayload: Codable, Sendable, Equatable {
+    public let committed: String
+    public let volatile: String
+
+    public init(committed: String, volatile: String) {
+        self.committed = committed
+        self.volatile = volatile
+    }
+}
+
+public struct ClientTextFinalPayload: Codable, Sendable, Equatable {
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
     }
 }

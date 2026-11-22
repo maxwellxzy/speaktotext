@@ -93,4 +93,39 @@ struct FrameCodecTests {
         let next = try codec.append(raw)
         #expect(next.map(\.type) == [.audioCancel])
     }
+
+    @Test("Encodes and decodes CLIENT_TEXT_START / PARTIAL / FINAL frames (0x30/0x31/0x32)")
+    func clientTextFramesRoundTrip() throws {
+        let start = ClientTextStartPayload(
+            speechMode: "zh_to_zh",
+            liveInject: true,
+            aiEnabled: false,
+            presetId: "typo",
+            source: "ios_speech_analyzer"
+        )
+        let partial = ClientTextPartialPayload(committed: "今天下午", volatile: "去开会")
+        let final = ClientTextFinalPayload(text: "今天下午去开会。")
+
+        var wire = Data()
+        wire.append(try FrameCodec.encodeJSON(type: .clientTextStart, value: start))
+        wire.append(try FrameCodec.encodeJSON(type: .clientTextPartial, value: partial))
+        wire.append(try FrameCodec.encodeJSON(type: .clientTextFinal, value: final))
+
+        var codec = FrameCodec()
+        let frames = try codec.append(wire)
+        #expect(frames.count == 3)
+        #expect(frames[0].type == .clientTextStart)
+        #expect(frames[1].type == .clientTextPartial)
+        #expect(frames[2].type == .clientTextFinal)
+        #expect(frames[0].type.rawValue == 0x30)
+        #expect(frames[1].type.rawValue == 0x31)
+        #expect(frames[2].type.rawValue == 0x32)
+
+        let decodedStart = try JSONDecoder().decode(ClientTextStartPayload.self, from: frames[0].payload)
+        let decodedPartial = try JSONDecoder().decode(ClientTextPartialPayload.self, from: frames[1].payload)
+        let decodedFinal = try JSONDecoder().decode(ClientTextFinalPayload.self, from: frames[2].payload)
+        #expect(decodedStart == start)
+        #expect(decodedPartial == partial)
+        #expect(decodedFinal == final)
+    }
 }

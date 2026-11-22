@@ -18,6 +18,24 @@ public enum SpeechMode: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
+    public var sourceLocale: Locale {
+        switch self {
+        case .zhToZh, .zhToEn:
+            return Locale(identifier: "zh-Hans-CN")
+        case .enToEn, .enToZh:
+            return Locale(identifier: "en-US")
+        }
+    }
+
+    public var targetLocale: Locale {
+        switch self {
+        case .zhToZh, .enToZh:
+            return Locale(identifier: "zh-Hans-CN")
+        case .enToEn, .zhToEn:
+            return Locale(identifier: "en-US")
+        }
+    }
+
     public var requiresTranslation: Bool {
         self == .zhToEn || self == .enToZh
     }

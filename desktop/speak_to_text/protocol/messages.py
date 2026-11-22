@@ -35,6 +35,9 @@ class MsgType(IntEnum):
     ERROR = 0x13
 
     SYNC_CONFIG = 0x20
+    CLIENT_TEXT_START = 0x30
+    CLIENT_TEXT_PARTIAL = 0x31
+    CLIENT_TEXT_FINAL = 0x32
     HEARTBEAT = 0x7F
 
 
@@ -297,6 +300,69 @@ class SyncConfigPayload:
             noiseMode=data.get("noiseMode"),
             voiceprintEnrolled=data.get("voiceprintEnrolled"),
         )
+
+
+@dataclass(frozen=True)
+class ClientTextStartPayload:
+    speechMode: str = "zh_to_zh"
+    liveInject: bool = True
+    aiEnabled: bool = False
+    presetId: str | None = None
+    source: str = "ios_speech_analyzer"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "speechMode": self.speechMode,
+            "liveInject": self.liveInject,
+            "aiEnabled": self.aiEnabled,
+            "presetId": self.presetId,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ClientTextStartPayload:
+        return cls(
+            speechMode=str(data.get("speechMode", "zh_to_zh")),
+            liveInject=bool(data.get("liveInject", True)),
+            aiEnabled=bool(data.get("aiEnabled", False)),
+            presetId=data.get("presetId"),
+            source=str(data.get("source", "ios_speech_analyzer")),
+        )
+
+
+@dataclass(frozen=True)
+class ClientTextPartialPayload:
+    committed: str = ""
+    volatile: str = ""
+
+    @property
+    def full_text(self) -> str:
+        return self.committed + self.volatile
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "committed": self.committed,
+            "volatile": self.volatile,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ClientTextPartialPayload:
+        return cls(
+            committed=str(data.get("committed", "")),
+            volatile=str(data.get("volatile", "")),
+        )
+
+
+@dataclass(frozen=True)
+class ClientTextFinalPayload:
+    text: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"text": self.text}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ClientTextFinalPayload:
+        return cls(text=str(data.get("text", "")))
 
 
 @dataclass(frozen=True)

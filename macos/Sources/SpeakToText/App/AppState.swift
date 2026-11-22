@@ -242,6 +242,9 @@ public final class AppState: ObservableObject {
     private var currentSessionNoiseMode: NoiseMode = .off
     private var currentSessionEngineKind: ASREngineKind = .sherpaParaformer
     private var currentSessionEngine: (any ASREngine)?
+    private var isClientTextSession: Bool = false
+    private var clientTextFirstPartialNs: UInt64?
+    private var clientTextTranslatorReadyTask: Task<Void, Never>?
 
     private var audioSessionTask: Task<Void, Never>?
     private var aiTask: Task<Void, Never>?
@@ -760,6 +763,12 @@ public final class AppState: ObservableObject {
             Task { await handleAudioEnd() }
         case .audioCancel:
             Task { await handleAudioCancel() }
+        case .clientTextStart:
+            handleClientTextStart(frame.payload, from: transport)
+        case .clientTextPartial:
+            handleClientTextPartial(frame.payload)
+        case .clientTextFinal:
+            Task { await handleClientTextFinal(frame.payload) }
         default:
             break
         }
@@ -882,6 +891,10 @@ public final class AppState: ObservableObject {
         aiTask?.cancel()
         partialTranslationTask?.cancel()
         audioSessionTask?.cancel()
+        clientTextTranslatorReadyTask?.cancel()
+        clientTextTranslatorReadyTask = nil
+        isClientTextSession = false
+        clientTextFirstPartialNs = nil
 
         activeTransport = transport
         if let start = try? JSONDecoder().decode(AudioStartPayload.self, from: payload) {
@@ -1029,9 +1042,11 @@ public final class AppState: ObservableObject {
 
         if currentSessionMode.requiresTranslation {
             let mode = currentSessionMode
+            let resetTask = clientTextTranslatorReadyTask
             partialTranslationTask?.cancel()
             partialTranslationTask = Task { [weak self] in
                 guard let self else { return }
+                await resetTask?.value
                 let tStart = DispatchTime.now().uptimeNanoseconds
                 do {
                     let translated = try await self.translator.translatePartial(full, mode: mode)
@@ -1080,24 +1095,128 @@ public final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - Client-Side Direct Text Streaming (0x30 / 0x31 / 0x32)
+
+    private func handleClientTextStart(_ payload: Data, from transport: TransportKind) {
+        hudDismissTask?.cancel()
+        aiTask?.cancel()
+        partialTranslationTask?.cancel()
+        audioSessionTask?.cancel()
+        audioSessionTask = nil
+        pcmBridge.endInputStream()
+        clientTextTranslatorReadyTask?.cancel()
+
+        activeTransport = transport
+        isClientTextSession = true
+        currentSessionEngine = nil
+        clientTextFirstPartialNs = nil
+
+        if let start = try? JSONDecoder().decode(ClientTextStartPayload.self, from: payload) {
+            currentSessionMode = SpeechMode(rawValue: start.speechMode) ?? speechMode
+            currentSessionLiveInject = start.liveInject
+            currentSessionAIEnabled = start.aiEnabled
+            currentSessionPresetId = start.presetId ?? presetStore.activePresetId
+        } else {
+            currentSessionMode = speechMode
+            currentSessionLiveInject = liveInject
+            currentSessionAIEnabled = aiEnabled
+            currentSessionPresetId = presetStore.activePresetId
+        }
+
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        isRecordingSession = true
+        sessionStartTimeNs = startNs
+        asrReadyNs = startNs
+        lastLatencyMs = 0
+        sessionTranslationMsSamples = []
+        sessionInjectTotalMs = 0
+        currentRawText = ""
+        currentTranslatedText = ""
+        audioLevel = 0.08
+        textInjector.beginSession()
+
+        let translatorRef = self.translator
+        clientTextTranslatorReadyTask = Task {
+            await translatorRef.reset()
+        }
+
+        if currentSessionMode.requiresTranslation {
+            hudState = .listeningBilingual(sourceText: "手机转写中…", translatedText: "")
+        } else if currentSessionAIEnabled || !currentSessionLiveInject {
+            hudState = .listeningPreview(sourceText: "")
+        } else {
+            hudState = .listeningCompact
+        }
+    }
+
+    private func handleClientTextPartial(_ payload: Data) {
+        guard isRecordingSession, isClientTextSession,
+              let partial = try? JSONDecoder().decode(ClientTextPartialPayload.self, from: payload) else {
+            return
+        }
+        let result = ASRPartialResult(committed: partial.committed, volatile: partial.volatile)
+        let hasNonEmpty = !result.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let speechToCharMs: Int
+        if hasNonEmpty {
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            if clientTextFirstPartialNs == nil {
+                clientTextFirstPartialNs = nowNs
+            }
+            speechToCharMs = LatencyMetrics.elapsedMs(from: sessionStartTimeNs, to: nowNs)
+        } else {
+            speechToCharMs = 0
+        }
+        handleASRPartial(result, speechToCharMs: speechToCharMs)
+    }
+
+    private func handleClientTextFinal(_ payload: Data) async {
+        guard isRecordingSession, isClientTextSession else { return }
+        let finalArriveNs = DispatchTime.now().uptimeNanoseconds
+        isRecordingSession = false
+        audioLevel = 0
+        partialTranslationTask?.cancel()
+
+        await clientTextTranslatorReadyTask?.value
+        clientTextTranslatorReadyTask = nil
+
+        let decodedText = (try? JSONDecoder().decode(ClientTextFinalPayload.self, from: payload))?.text ?? ""
+        let raw = decodedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentRawText : decodedText
+        let finalizeMs = LatencyMetrics.elapsedMs(from: finalArriveNs, to: DispatchTime.now().uptimeNanoseconds)
+        await finalizeAndDeliverOutput(rawText: raw, finalizeMs: finalizeMs, audioEndNs: finalArriveNs)
+    }
+
     private func handleAudioCancel() async {
         isRecordingSession = false
+        let wasClientText = isClientTextSession
+        isClientTextSession = false
+        clientTextTranslatorReadyTask?.cancel()
+        clientTextTranslatorReadyTask = nil
         pcmBridge.endInputStream()
         audioSessionTask?.cancel()
         audioSessionTask = nil
         partialTranslationTask?.cancel()
         aiTask?.cancel()
         audioLevel = 0
-        let engine = currentSessionEngine ?? activeASREngine
-        currentSessionEngine = nil
-        await speechDenoiser.reset()
-        await engine.cancelSession()
+
+        if !wasClientText {
+            let engine = currentSessionEngine ?? activeASREngine
+            currentSessionEngine = nil
+            await speechDenoiser.reset()
+            await engine.cancelSession()
+        } else {
+            currentSessionEngine = nil
+        }
+
         textInjector.cancelSession()
         dismissHUD()
     }
 
     private func handleAudioEnd() async {
         guard isRecordingSession else { return }
+        if isClientTextSession {
+            await handleClientTextFinal(Data())
+            return
+        }
         let audioEndNs = DispatchTime.now().uptimeNanoseconds
         isRecordingSession = false
         audioLevel = 0
@@ -1124,8 +1243,11 @@ public final class AppState: ObservableObject {
         }
         let finalizeDoneNs = DispatchTime.now().uptimeNanoseconds
         let finalizeMs = LatencyMetrics.elapsedMs(from: audioEndNs, to: finalizeDoneNs)
+        await finalizeAndDeliverOutput(rawText: finalizedRaw, finalizeMs: finalizeMs, audioEndNs: audioEndNs)
+    }
 
-        let trimmedRaw = finalizedRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func finalizeAndDeliverOutput(rawText: String, finalizeMs: Int, audioEndNs: UInt64) async {
+        let trimmedRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedRaw.isEmpty else {
             dismissHUD()
             return
@@ -1305,15 +1427,27 @@ public final class AppState: ObservableObject {
         aiTotalMs: Int?,
         totalEndToEndMs: Int
     ) {
-        let timings = pcmBridge.snapshotTimings()
-        let asrStartMs = LatencyMetrics.elapsedMs(from: timings.audioStartNs, to: asrReadyNs)
-        let firstPcmMs = timings.firstPcmNs.map { LatencyMetrics.elapsedMs(from: timings.audioStartNs, to: $0) }
+        let isClientText = isClientTextSession
+        let asrStartMs: Int
+        let firstPcmMs: Int?
         let firstSpeechToCharMs: Int?
-        if let charNs = timings.firstCharNs {
-            let base = timings.firstSpeechPcmNs ?? timings.firstPcmNs ?? timings.audioStartNs
-            firstSpeechToCharMs = LatencyMetrics.elapsedMs(from: base, to: charNs)
+
+        if isClientText {
+            asrStartMs = 0
+            firstPcmMs = nil
+            firstSpeechToCharMs = clientTextFirstPartialNs.map {
+                LatencyMetrics.elapsedMs(from: sessionStartTimeNs, to: $0)
+            }
         } else {
-            firstSpeechToCharMs = nil
+            let timings = pcmBridge.snapshotTimings()
+            asrStartMs = LatencyMetrics.elapsedMs(from: timings.audioStartNs, to: asrReadyNs)
+            firstPcmMs = timings.firstPcmNs.map { LatencyMetrics.elapsedMs(from: timings.audioStartNs, to: $0) }
+            if let charNs = timings.firstCharNs {
+                let base = timings.firstSpeechPcmNs ?? timings.firstPcmNs ?? timings.audioStartNs
+                firstSpeechToCharMs = LatencyMetrics.elapsedMs(from: base, to: charNs)
+            } else {
+                firstSpeechToCharMs = nil
+            }
         }
 
         let avgTransMs: Int?
@@ -1323,8 +1457,12 @@ public final class AppState: ObservableObject {
             avgTransMs = nil
         }
 
+        let modeLabel = isClientText
+            ? "手机端转写"
+            : "\(currentSessionEngineKind.shortName) · \(currentSessionNoiseMode.displayName)"
+
         let metrics = LatencyMetrics(
-            engineModeName: "\(currentSessionEngineKind.shortName) · \(currentSessionNoiseMode.displayName)",
+            engineModeName: modeLabel,
             networkRttMs: rttMs,
             asrStartMs: asrStartMs,
             firstPcmMs: firstPcmMs,

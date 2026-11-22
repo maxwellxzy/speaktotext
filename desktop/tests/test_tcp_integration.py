@@ -17,6 +17,9 @@ from speak_to_text.protocol import (
     AudioStartPayload,
     AuthOKPayload,
     AuthPayload,
+    ClientTextFinalPayload,
+    ClientTextPartialPayload,
+    ClientTextStartPayload,
     FrameCodec,
     MsgType,
     SyncConfigPayload,
@@ -180,6 +183,116 @@ async def test_loopback_tcp_handshake_heartbeat_and_audio_session(tmp_path) -> N
         await writer.drain()
         await asyncio.sleep(0.05)
         assert injector.buffer == "已有前缀：今天延迟很低。"
+
+        writer.close()
+        await writer.wait_closed()
+    finally:
+        await ctrl.stop_services()
+
+
+@pytest.mark.asyncio
+async def test_loopback_tcp_client_text_stream_skips_asr_and_handles_cancel(tmp_path) -> None:
+    cfg_store = ConfigStore(tmp_path / "config.json")
+    cfg = cfg_store.load()
+    cfg.tcp_port = 0
+    cfg_store.save(cfg)
+
+    injector = DryRunTextInjector(pre_existing_text="前置保留：")
+    ctrl = AppController(
+        config_store=cfg_store,
+        preset_store=PromptPresetStore(tmp_path / "presets.json"),
+        text_injector=injector,
+        dry_run=True,
+    )
+
+    class _MustNotBeCalledASR:
+        engine_name = "ShouldNotStart"
+
+        async def start_session(self, *args, **kwargs):
+            raise AssertionError("Local/Cloud ASR must NOT be started for 0x30 CLIENT_TEXT_START")
+
+    ctrl.sherpa_engine = _MustNotBeCalledASR()  # type: ignore[assignment]
+    ctrl.cloud_asr_engine = _MustNotBeCalledASR()  # type: ignore[assignment]
+
+    port = await ctrl.server.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        client_codec = FrameCodec()
+
+        writer.write(FrameCodec.encode_json(MsgType.AUTH, AuthPayload(token="", device="iPhone 13 Pro", transport="wifi")))
+        await writer.drain()
+        await _read_frames_until(reader, client_codec, lambda fs: any(f.msg_type == MsgType.AUTH_OK for f in fs))
+
+        # 1. CLIENT_TEXT_START -> PARTIAL x2 -> FINAL -> TEXT_FINAL
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_START,
+                ClientTextStartPayload(
+                    speechMode="zh_to_zh",
+                    liveInject=True,
+                    aiEnabled=False,
+                    presetId="typo",
+                    source="ios_speech_analyzer",
+                ),
+            )
+        )
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_PARTIAL,
+                ClientTextPartialPayload(committed="手机", volatile="言辞"),
+            )
+        )
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_PARTIAL,
+                ClientTextPartialPayload(committed="手机端", volatile="直传文字"),
+            )
+        )
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_FINAL,
+                ClientTextFinalPayload(text="手机端直传文字。"),
+            )
+        )
+        await writer.drain()
+
+        end_frames = await _read_frames_until(
+            reader, client_codec, lambda fs: any(f.msg_type == MsgType.TEXT_FINAL for f in fs)
+        )
+        final_frame = next(f for f in end_frames if f.msg_type == MsgType.TEXT_FINAL)
+        final_payload = decode_json_payload(final_frame.payload, TextFinalPayload)
+        assert final_payload.final == "手机端直传文字。"
+        assert final_payload.injected is True
+        assert injector.buffer == "前置保留：手机端直传文字。"
+        assert ctrl.latency_tracker.latest is not None
+        assert ctrl.latency_tracker.latest.engine_mode_name == "手机端转写"
+
+        # 2. CLIENT_TEXT_START -> PARTIAL -> AUDIO_CANCEL rolls back cleanly
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_START,
+                ClientTextStartPayload(
+                    speechMode="zh_to_zh",
+                    liveInject=True,
+                    aiEnabled=False,
+                    source="ios_speech_analyzer",
+                ),
+            )
+        )
+        writer.write(
+            FrameCodec.encode_json(
+                MsgType.CLIENT_TEXT_PARTIAL,
+                ClientTextPartialPayload(committed="", volatile="待撤回"),
+            )
+        )
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        assert injector.buffer == "前置保留：手机端直传文字。待撤回"
+
+        writer.write(FrameCodec.encode(MsgType.AUDIO_CANCEL))
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        assert injector.buffer == "前置保留：手机端直传文字。"
 
         writer.close()
         await writer.wait_closed()

@@ -10,6 +10,9 @@ from speak_to_text.protocol import (
     AudioStartPayload,
     AuthOKPayload,
     AuthPayload,
+    ClientTextFinalPayload,
+    ClientTextPartialPayload,
+    ClientTextStartPayload,
     FrameCodec,
     MsgType,
     PairingQRPayload,
@@ -143,3 +146,41 @@ def test_protocol_json_compatibility_with_optional_noise_fields() -> None:
     ).noiseMode == "off"
     qr = PairingQRPayload(v=1, name="Win11", host="192.168.1.5", port=19876, token="")
     assert qr.to_dict()["port"] == 19876
+
+
+def test_client_text_frames_0x30_0x31_0x32_roundtrip() -> None:
+    f_start = FrameCodec.encode_json(
+        MsgType.CLIENT_TEXT_START,
+        ClientTextStartPayload(
+            speechMode="zh_to_zh",
+            liveInject=True,
+            aiEnabled=False,
+            presetId="typo",
+            source="ios_speech_analyzer",
+        ),
+    )
+    assert f_start[0:3] == bytes([0x53, 0x54, 0x30])
+
+    f_partial = FrameCodec.encode_json(
+        MsgType.CLIENT_TEXT_PARTIAL,
+        ClientTextPartialPayload(committed="今天", volatile="言辞"),
+    )
+    assert f_partial[0:3] == bytes([0x53, 0x54, 0x31])
+
+    f_final = FrameCodec.encode_json(
+        MsgType.CLIENT_TEXT_FINAL,
+        ClientTextFinalPayload(text="今天延迟很低。"),
+    )
+    assert f_final[0:3] == bytes([0x53, 0x54, 0x32])
+
+    codec = FrameCodec()
+    decoded = codec.append(f_start + f_partial + f_final)
+    assert [f.msg_type for f in decoded] == [
+        MsgType.CLIENT_TEXT_START,
+        MsgType.CLIENT_TEXT_PARTIAL,
+        MsgType.CLIENT_TEXT_FINAL,
+    ]
+    assert decode_json_payload(decoded[0].payload, ClientTextStartPayload).source == "ios_speech_analyzer"
+    p = decode_json_payload(decoded[1].payload, ClientTextPartialPayload)
+    assert p.full_text == "今天言辞"
+    assert decode_json_payload(decoded[2].payload, ClientTextFinalPayload).text == "今天延迟很低。"

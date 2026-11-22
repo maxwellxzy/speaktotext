@@ -16,6 +16,9 @@ from ..protocol.messages import (
     AudioStartPayload,
     AuthOKPayload,
     AuthPayload,
+    ClientTextFinalPayload,
+    ClientTextPartialPayload,
+    ClientTextStartPayload,
     ErrorPayload,
     MsgType,
     ProtocolConstants,
@@ -52,6 +55,9 @@ class ServerCallbacks:
     on_audio_pcm: Callable[[bytes], Awaitable[None] | None] | None = None
     on_audio_end: Callable[[], Awaitable[None] | None] | None = None
     on_audio_cancel: Callable[[], Awaitable[None] | None] | None = None
+    on_client_text_start: Callable[[ClientTextStartPayload], Awaitable[None] | None] | None = None
+    on_client_text_partial: Callable[[ClientTextPartialPayload], Awaitable[None] | None] | None = None
+    on_client_text_final: Callable[[ClientTextFinalPayload], Awaitable[None] | None] | None = None
     on_error: Callable[[str], Awaitable[None] | None] | None = None
 
 
@@ -61,7 +67,7 @@ async def _maybe_await(res: Any) -> None:
 
 
 class SpeakToTextTCPServer:
-    """Single-active-client asyncio TCP server with TCP_NODELAY and FIFO audio dispatch queue."""
+    """Single-active-client asyncio TCP server with TCP_NODELAY and FIFO audio/text dispatch queue."""
 
     def __init__(
         self,
@@ -161,7 +167,6 @@ class SpeakToTextTCPServer:
             return
         now_ns = time.monotonic_ns()
         token_bytes = _U64_BE.pack(now_ns)
-        # Keep bounded pending ping map
         if len(self._pending_pings) > 16:
             self._pending_pings.clear()
         self._pending_pings[token_bytes] = now_ns
@@ -182,7 +187,6 @@ class SpeakToTextTCPServer:
         peer = writer.get_extra_info("peername")
         peer_str = f"{peer[0]}:{peer[1]}" if isinstance(peer, tuple) and len(peer) >= 2 else str(peer)
 
-        # Replace any previous active client cleanly.
         if self._active_writer is not None:
             await self._close_active_client(reason="replaced by new client")
 
@@ -240,7 +244,6 @@ class SpeakToTextTCPServer:
     async def _dispatch_frame(self, frame: ProtocolFrame, writer: asyncio.StreamWriter) -> bool:
         mtype = frame.msg_type
 
-        # Heartbeat is handled immediately on the reader loop for minimum RTT jitter.
         if mtype == MsgType.HEARTBEAT:
             sent_ns = self._pending_pings.pop(frame.payload, None)
             if sent_ns is not None:
@@ -250,7 +253,6 @@ class SpeakToTextTCPServer:
                 if self.callbacks.on_rtt_updated:
                     await _maybe_await(self.callbacks.on_rtt_updated(rtt_ms))
             else:
-                # Echo client-initiated heartbeat payload verbatim.
                 await self.send_frame(MsgType.HEARTBEAT, frame.payload)
             return True
 
@@ -308,7 +310,6 @@ class SpeakToTextTCPServer:
                     try:
                         item = self._audio_queue.get_nowait()
                         if item[0] != "pcm":
-                            # Put control events back if popped accidentally
                             await self._audio_queue.put(item)
                     except asyncio.QueueEmpty:
                         pass
@@ -322,7 +323,6 @@ class SpeakToTextTCPServer:
 
         if mtype == MsgType.AUDIO_CANCEL:
             if self._audio_queue is not None:
-                # Drain pending PCM frames before enqueueing cancel so stop is immediate.
                 retained: list[tuple[str, Any]] = []
                 while not self._audio_queue.empty():
                     try:
@@ -335,6 +335,36 @@ class SpeakToTextTCPServer:
                 for item in retained:
                     await self._audio_queue.put(item)
                 await self._audio_queue.put(("cancel", None))
+            return True
+
+        if mtype == MsgType.CLIENT_TEXT_START:
+            try:
+                ct_start = decode_json_payload(frame.payload, ClientTextStartPayload)
+            except Exception as exc:
+                await self.send_error("INVALID_FRAME", f"Invalid CLIENT_TEXT_START payload: {exc}")
+                return True
+            if self._audio_queue is not None:
+                await self._audio_queue.put(("client_text_start", ct_start))
+            return True
+
+        if mtype == MsgType.CLIENT_TEXT_PARTIAL:
+            try:
+                ct_partial = decode_json_payload(frame.payload, ClientTextPartialPayload)
+            except Exception as exc:
+                await self.send_error("INVALID_FRAME", f"Invalid CLIENT_TEXT_PARTIAL payload: {exc}")
+                return True
+            if self._audio_queue is not None:
+                await self._audio_queue.put(("client_text_partial", ct_partial))
+            return True
+
+        if mtype == MsgType.CLIENT_TEXT_FINAL:
+            try:
+                ct_final = decode_json_payload(frame.payload, ClientTextFinalPayload)
+            except Exception as exc:
+                await self.send_error("INVALID_FRAME", f"Invalid CLIENT_TEXT_FINAL payload: {exc}")
+                return True
+            if self._audio_queue is not None:
+                await self._audio_queue.put(("client_text_final", ct_final))
             return True
 
         return True
@@ -354,6 +384,12 @@ class SpeakToTextTCPServer:
                         await _maybe_await(self.callbacks.on_audio_end())
                     elif kind == "cancel" and self.callbacks.on_audio_cancel:
                         await _maybe_await(self.callbacks.on_audio_cancel())
+                    elif kind == "client_text_start" and self.callbacks.on_client_text_start:
+                        await _maybe_await(self.callbacks.on_client_text_start(data))
+                    elif kind == "client_text_partial" and self.callbacks.on_client_text_partial:
+                        await _maybe_await(self.callbacks.on_client_text_partial(data))
+                    elif kind == "client_text_final" and self.callbacks.on_client_text_final:
+                        await _maybe_await(self.callbacks.on_client_text_final(data))
                 except Exception as exc:
                     logger.exception("Audio worker error on %s", kind)
                     if self.callbacks.on_error:

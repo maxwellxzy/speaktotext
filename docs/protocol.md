@@ -185,7 +185,39 @@ AI 后处理流式增量（已剥离 `reasoning_content` 与 `<think>...</think>
 }
 ```
 
-### 3.12 `0x7F` `HEARTBEAT` (双向)
+### 3.12 `0x30` `CLIENT_TEXT_START` (iOS / 手机端 → Mac / Desktop)
+开启一次**手机端本地语音转文字直传**会话（服务端无需启动任何本地 ASR 引擎或降噪器）。Payload 为 UTF-8 JSON：
+```json
+{
+  "speechMode": "zh_to_zh",
+  "liveInject": true,
+  "aiEnabled": false,
+  "presetId": "typo",
+  "source": "ios_speech_analyzer"
+}
+```
+- `source`（可选）：手机端本地识别引擎标识，如 `"ios_speech_analyzer"`（iOS 26+）或 `"ios_sf_speech"`（iOS 16–25）。
+
+### 3.13 `0x31` `CLIENT_TEXT_PARTIAL` (iOS / 手机端 → Mac / Desktop)
+手机端本地识别实时增量文本直传。Payload 为 UTF-8 JSON：
+```json
+{
+  "committed": "今天下午",
+  "volatile": "去开会"
+}
+```
+- 桌面端直接将其接入实时互译（若开启）与 `LiveTextDiffer` 边说边进输入框 / 悬浮预览框链路。
+
+### 3.14 `0x32` `CLIENT_TEXT_FINAL` (iOS / 手机端 → Mac / Desktop)
+手机端本地识别最终定稿文本直传。Payload 为 UTF-8 JSON：
+```json
+{
+  "text": "今天下午去开会。"
+}
+```
+- 桌面端完成最终翻译 / 可选 AI 后处理 / 定稿上屏，并照常回发 `0x12 TEXT_FINAL`。若手机端上滑取消，仍复用 `0x06 AUDIO_CANCEL`。
+
+### 3.15 `0x7F` `HEARTBEAT` (双向)
 保活与实时 RTT 测算。
 - **Payload**：可为空（0 字节），或携带 8 字节时间戳（如 Android `System.nanoTime()` Big-Endian 8 Bytes）。
 - **语义**：接收方收到 `0x7F` 后立即原样回发一条带有相同 Payload 的 `0x7F` 帧，发起端据此计算实时往返延迟（RTT ms）。
