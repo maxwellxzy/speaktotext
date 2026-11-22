@@ -147,4 +147,13 @@ struct SherpaSpeechDenoiserTests {
         #expect(targetOutRMS > 0.02)
         #expect(interfererOutRMS < SherpaSpeechDenoiser.personalEnergyGateThreshold)
     }
+
+    @Test("WiFiTCPServer defaults includePeerToPeer to false to avoid AWDL Wi-Fi jitter")
+    @MainActor
+    func wifiServerIncludePeerToPeerDefaultsFalse() {
+        let server = WiFiTCPServer()
+        #expect(server.includePeerToPeer == false)
+        let p2pServer = WiFiTCPServer(includePeerToPeer: true)
+        #expect(p2pServer.includePeerToPeer == true)
+    }
 }

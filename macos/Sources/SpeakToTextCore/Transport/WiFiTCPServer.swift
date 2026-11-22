@@ -19,6 +19,7 @@ public final class WiFiTCPServer: TransportServer {
 
     public private(set) var isListening: Bool = false
     public private(set) var port: UInt16
+    public var includePeerToPeer: Bool
     public private(set) var activeDeviceName: String?
 
     private let queue = DispatchQueue(label: "com.speaktotext.wifi.tcp", qos: .userInteractive)
@@ -30,8 +31,9 @@ public final class WiFiTCPServer: TransportServer {
     private var listener: NWListener?
     private var activeConnection: NWConnection?
 
-    public init(port: UInt16 = ProtocolConstants.defaultTCPPort) {
+    public init(port: UInt16 = ProtocolConstants.defaultTCPPort, includePeerToPeer: Bool = false) {
         self.port = port
+        self.includePeerToPeer = includePeerToPeer
     }
 
     public func start() throws {
@@ -47,7 +49,7 @@ public final class WiFiTCPServer: TransportServer {
 
         let params = NWParameters(tls: nil, tcp: tcpOptions)
         params.allowLocalEndpointReuse = true
-        params.includePeerToPeer = true
+        params.includePeerToPeer = includePeerToPeer
         params.serviceClass = .interactiveVoice
 
         let nwPort = NWEndpoint.Port(rawValue: port) ?? NWEndpoint.Port(rawValue: ProtocolConstants.defaultTCPPort)!

@@ -128,7 +128,7 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 if appState.noiseMode == .personal {
-                    Text(appState.voiceprintEnrolled ? "声纹已锁定" : "未录声纹")
+                    Text(appState.voiceprintEnrolled ? "强防旁人 · 高 CPU 占用" : "强防旁人 · 未录声纹")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(appState.voiceprintEnrolled ? Color.green : Color.orange)
                 }

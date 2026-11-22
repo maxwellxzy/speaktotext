@@ -426,9 +426,9 @@ private struct ConsoleOverviewTab: View {
             return appState.denoiserModelStatus.isInstalled ? "GTCRN 通用实时降噪" : "需下载 GTCRN 模型"
         case .personal:
             if !appState.voiceprintEnrolled {
-                return "需先录制 ≥3.0s 本人声纹"
+                return "强防旁人 · 高 CPU 占用 · 需先录制 ≥3.0s 本人声纹"
             }
-            return String(format: "VoxLock 本人声纹已锁定 (%.1fs)", appState.voiceprintDurationSeconds)
+            return String(format: "强防旁人 · 高 CPU 占用 · 已锁定 (%.1fs)", appState.voiceprintDurationSeconds)
         }
     }
 
@@ -561,6 +561,12 @@ private struct ConnectionPermissionsTab: View {
                             title: "局域网 Wi-Fi TCP 服务",
                             subtitle: "启用 TCP_NODELAY 禁用 Nagle 攒包 + Bonjour (_speaktotext._tcp) 端口 \(appState.wifiListeningPort)",
                             isOn: $appState.wifiEnabled
+                        )
+                        Divider()
+                        serviceRow(
+                            title: "iPhone 无网直连 (AWDL P2P，开启可能略增 Wi-Fi 抖动)",
+                            subtitle: "默认关闭以保持 5~8ms 零抖动 Wi-Fi/USB 传输；无路由器直连 iPhone 时开启",
+                            isOn: $appState.awdlPeerToPeerEnabled
                         )
                         Divider()
                         serviceRow(

@@ -111,6 +111,12 @@ public final class AppState: ObservableObject {
             if hasStartedServices { restartTransports() }
         }
     }
+    @Published public var awdlPeerToPeerEnabled: Bool {
+        didSet {
+            defaults.set(awdlPeerToPeerEnabled, forKey: Keys.awdlPeerToPeerEnabled)
+            if hasStartedServices { restartTransports() }
+        }
+    }
     @Published public var btEnabled: Bool {
         didSet {
             defaults.set(btEnabled, forKey: Keys.btEnabled)
@@ -255,6 +261,7 @@ public final class AppState: ObservableObject {
         static let noiseMode = "SpeakToText.noiseMode"
         static let legacyTranscriberKind = "SpeakToText.transcriberKind"
         static let wifiEnabled = "SpeakToText.wifiEnabled"
+        static let awdlPeerToPeerEnabled = "SpeakToText.awdlPeerToPeerEnabled"
         static let btEnabled = "SpeakToText.btEnabled"
         static let pairingToken = "SpeakToText.pairingToken"
         static let aiConfig = "SpeakToText.aiConfig"
@@ -292,6 +299,7 @@ public final class AppState: ObservableObject {
         self.liveInject = defaults.object(forKey: Keys.liveInject) as? Bool ?? true
         self.aiEnabled = defaults.object(forKey: Keys.aiEnabled) as? Bool ?? false
         self.wifiEnabled = defaults.object(forKey: Keys.wifiEnabled) as? Bool ?? true
+        self.awdlPeerToPeerEnabled = defaults.object(forKey: Keys.awdlPeerToPeerEnabled) as? Bool ?? false
         self.btEnabled = defaults.object(forKey: Keys.btEnabled) as? Bool ?? true
         self.pairingToken = defaults.string(forKey: Keys.pairingToken) ?? ""
 
@@ -674,6 +682,7 @@ public final class AppState: ObservableObject {
         lastTransportError = nil
         if wifiEnabled {
             do {
+                wifiServer.includePeerToPeer = awdlPeerToPeerEnabled
                 try wifiServer.start()
                 wifiListeningPort = wifiServer.port
             } catch {
@@ -909,7 +918,9 @@ public final class AppState: ObservableObject {
             hudState = .listeningCompact
         }
 
-        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        let bufferingPolicy: AsyncStream<Data>.Continuation.BufferingPolicy =
+            (currentSessionNoiseMode == .personal) ? .bufferingNewest(50) : .unbounded
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: bufferingPolicy)
         let boundStartNs = pcmBridge.beginSession(continuation: continuation, fallbackStartNs: startNs)
         sessionStartTimeNs = boundStartNs
         asrReadyNs = boundStartNs
@@ -923,28 +934,31 @@ public final class AppState: ObservableObject {
         let cloudConfigSnapshot = cloudASRConfig
         let speechDenoiser = self.speechDenoiser
         let cloudEngineRef = self.cloudEngine
+        let translatorRef = self.translator
+        let pcmBridgeRef = self.pcmBridge
 
-        audioSessionTask = Task { [weak self] in
-            guard let self else { return }
-            await self.translator.reset()
+        audioSessionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            await translatorRef.reset()
             do {
                 try Task.checkCancellation()
                 try await speechDenoiser.prepareForSession(mode: sessionNoiseMode)
 
                 if engineKind == .cloudOpenAI {
-                    let resolvedKey = await self.loadCloudASRKeyNow()
+                    let resolvedKey = await self?.loadCloudASRKeyNow() ?? ""
                     await cloudEngineRef.updateCredentials(config: cloudConfigSnapshot, apiKey: resolvedKey)
                 }
 
                 try await engine.startSession(locale: mode.sourceLocale) { [weak self] partial in
-                    guard let self else { return }
                     let hasNonEmptyText = !partial.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    let speechToCharMs = hasNonEmptyText ? self.pcmBridge.markFirstCharIfNeeded() : 0
+                    let speechToCharMs = hasNonEmptyText ? pcmBridgeRef.markFirstCharIfNeeded() : 0
                     Task { @MainActor [weak self] in
                         self?.handleASRPartial(partial, speechToCharMs: speechToCharMs)
                     }
                 }
-                self.asrReadyNs = DispatchTime.now().uptimeNanoseconds
+                let readyNs = DispatchTime.now().uptimeNanoseconds
+                await MainActor.run { [weak self] in
+                    self?.asrReadyNs = readyNs
+                }
 
                 for await chunk in stream {
                     if Task.isCancelled { break }
@@ -986,14 +1000,18 @@ public final class AppState: ObservableObject {
                 await engine.cancelSession()
             } catch {
                 await speechDenoiser.reset()
-                self.isRecordingSession = false
-                self.pcmBridge.endInputStream()
+                pcmBridgeRef.endInputStream()
                 let code = (error is SpeechDenoiserError) ? "VOICEPRINT_REQUIRED" : "ASR_UNAVAILABLE"
-                self.showDoneHUD(title: "无法启动识别", subtitle: error.localizedDescription)
-                self.activeServer?.sendJSON(
-                    type: .error,
-                    value: ErrorPayload(code: code, message: error.localizedDescription)
-                )
+                let message = error.localizedDescription
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isRecordingSession = false
+                    self.showDoneHUD(title: "无法启动识别", subtitle: message)
+                    self.activeServer?.sendJSON(
+                        type: .error,
+                        value: ErrorPayload(code: code, message: message)
+                    )
+                }
             }
         }
     }
@@ -1306,7 +1324,7 @@ public final class AppState: ObservableObject {
         }
 
         let metrics = LatencyMetrics(
-            engineModeName: asrEngineKind.shortName,
+            engineModeName: "\(currentSessionEngineKind.shortName) · \(currentSessionNoiseMode.displayName)",
             networkRttMs: rttMs,
             asrStartMs: asrStartMs,
             firstPcmMs: firstPcmMs,
