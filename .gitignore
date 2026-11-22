@@ -1,0 +1,34 @@
+# macOS / SwiftPM / Xcode
+.DS_Store
+macos/.build/
+macos/build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.dSYM/
+*.dSYM
+
+# Android / Gradle / JetBrains
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+.idea/
+*.iml
+captures/
+.cxx/
+
+# Secrets & Logs
+.env
+.env.*
+*.log

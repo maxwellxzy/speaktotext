@@ -1,0 +1,3509 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpeakToText — 高保真交互原型预览</title>
+  <style>
+    :root {
+      --bg-canvas: #F1F3F6;
+      --bg-surface: #FFFFFF;
+      --bg-secondary: #F6F7F9;
+      --bg-tertiary: #ECEEF2;
+      --bg-elevated: rgba(255, 255, 255, 0.88);
+      --bg-hud: rgba(252, 253, 255, 0.84);
+      --bg-menubar: rgba(250, 251, 253, 0.94);
+
+      --text-primary: #111318;
+      --text-secondary: #4B5362;
+      --text-muted: #656E7D;
+      --text-inverse: #FFFFFF;
+
+      --border-hairline: rgba(17, 19, 24, 0.10);
+      --border-strong: rgba(17, 19, 24, 0.18);
+
+      --accent: #0A66FF;
+      --accent-hover: #0052DC;
+      --accent-soft: rgba(10, 102, 255, 0.10);
+      --accent-text: #0A58DB;
+
+      --green: #16A34A;
+      --green-dot: #22C55E;
+      --green-soft: rgba(22, 163, 74, 0.11);
+      --green-text: #15803D;
+
+      --blue-bt: #0284C7;
+      --blue-bt-soft: rgba(2, 132, 199, 0.11);
+      --blue-bt-text: #0369A1;
+
+      --amber: #D97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --amber-text: #B45309;
+
+      --red: #DC2626;
+      --red-soft: rgba(220, 38, 38, 0.10);
+      --red-text: #B91C1C;
+
+      --shadow-window: 0 18px 44px -14px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
+      --shadow-hud: 0 16px 36px -8px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+      --shadow-popover: 0 20px 48px -12px rgba(15, 23, 42, 0.22), 0 4px 12px rgba(15, 23, 42, 0.08);
+
+      --m3-surface: #F8F9FC;
+      --m3-container: #ECEFF5;
+      --m3-container-high: #E2E6EF;
+      --m3-primary: #1A56DB;
+      --m3-on-primary: #FFFFFF;
+      --m3-primary-container: #DBE6FE;
+      --m3-on-primary-container: #0D3380;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-xl: 18px;
+    }
+
+    [data-theme="dark"] {
+      --bg-canvas: #0D0F13;
+      --bg-surface: #171A21;
+      --bg-secondary: #1E222B;
+      --bg-tertiary: #262B36;
+      --bg-elevated: rgba(28, 32, 40, 0.88);
+      --bg-hud: rgba(30, 34, 43, 0.86);
+      --bg-menubar: rgba(28, 31, 39, 0.94);
+
+      --text-primary: #F2F4F8;
+      --text-secondary: #A4ACB9;
+      --text-muted: #8891A0;
+      --text-inverse: #0D0F13;
+
+      --border-hairline: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.18);
+
+      --accent: #3B82F6;
+      --accent-hover: #60A5FA;
+      --accent-soft: rgba(59, 130, 246, 0.18);
+      --accent-text: #7BB2FF;
+
+      --green: #22C55E;
+      --green-dot: #4ADE80;
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --green-text: #4ADE80;
+
+      --blue-bt: #38BDF8;
+      --blue-bt-soft: rgba(56, 189, 248, 0.16);
+      --blue-bt-text: #7DD3FC;
+
+      --amber: #F59E0B;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --amber-text: #FCD34D;
+
+      --red: #EF4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+      --red-text: #FCA5A5;
+
+      --shadow-window: 0 22px 50px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --shadow-hud: 0 18px 42px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.12);
+      --shadow-popover: 0 24px 54px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.10);
+
+      --m3-surface: #14171D;
+      --m3-container: #1E222B;
+      --m3-container-high: #282D38;
+      --m3-primary: #6099FF;
+      --m3-on-primary: #0A1B3D;
+      --m3-primary-container: #1E3A70;
+      --m3-on-primary-container: #D6E4FF;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    ::selection {
+      background: var(--accent-soft);
+      color: var(--text-primary);
+    }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+
+    .icon-sm {
+      width: 14px;
+      height: 14px;
+    }
+
+    .icon-lg {
+      width: 20px;
+      height: 20px;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--bg-elevated);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .topbar-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.015em;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--accent);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+    }
+
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 99px;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .nav-link {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 8px;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .sync-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 99px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot-green { background: var(--green-dot); }
+    .dot-blue { background: var(--blue-bt); }
+    .dot-amber { background: var(--amber); }
+    .dot-red { background: var(--red); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-secondary);
+      border-color: var(--border-strong);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: transparent;
+      color: #FFFFFF;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: transparent;
+    }
+
+    .btn-danger {
+      background: var(--red-soft);
+      border-color: rgba(220, 38, 38, 0.25);
+      color: var(--red-text);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(220, 38, 38, 0.18);
+    }
+
+    .btn-sm {
+      padding: 4px 9px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+
+    /* Main Container & Sections */
+    .main-container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+
+    .section-block {
+      scroll-margin-top: 68px;
+    }
+
+    .section-head {
+      margin-bottom: 16px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      margin: 0 0 4px 0;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .section-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+      max-width: 72ch;
+    }
+
+    /* Module 1: Floating HUD & Live Injection */
+    .hud-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .state-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .state-tab {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .state-tab:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .state-tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .hud-stage {
+      position: relative;
+      border-radius: var(--radius-xl);
+      background: linear-gradient(180deg, var(--bg-tertiary) 0%, var(--bg-secondary) 100%);
+      border: 1px solid var(--border-hairline);
+      padding: 24px 24px 110px;
+      min-height: 410px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    /* Simulated macOS Editor Window */
+    .mac-editor-win {
+      width: 100%;
+      max-width: 820px;
+      background: var(--bg-surface);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-window);
+      border: 1px solid var(--border-hairline);
+      overflow: hidden;
+    }
+
+    .mac-titlebar {
+      height: 36px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .tl {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .tl-red { background: #FF5F57; }
+    .tl-yellow { background: #FEBC2E; }
+    .tl-green { background: #28C840; }
+
+    .mac-title-text {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .editor-switcher {
+      display: inline-flex;
+      background: var(--bg-tertiary);
+      padding: 2px;
+      border-radius: 6px;
+      gap: 2px;
+    }
+
+    .editor-sw-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .editor-sw-btn.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .editor-body {
+      display: flex;
+      min-height: 196px;
+      font-size: 14.5px;
+      line-height: 1.75;
+    }
+
+    .editor-gutter {
+      display: none;
+      width: 44px;
+      padding: 16px 8px;
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.75;
+      color: var(--text-muted);
+      background: var(--bg-secondary);
+      border-right: 1px solid var(--border-hairline);
+      user-select: none;
+    }
+
+    .mac-editor-win[data-editor="vscode"] .editor-gutter {
+      display: block;
+    }
+
+    .mac-editor-win[data-editor="vscode"] .editor-content {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+    }
+
+    .editor-content {
+      flex: 1;
+      padding: 18px 22px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-primary);
+    }
+
+    .text-existing {
+      color: var(--text-primary);
+    }
+
+    .text-injected {
+      background: var(--accent-soft);
+      border-bottom: 1.5px solid var(--accent);
+      border-radius: 2px;
+      padding: 1px 0;
+    }
+
+    .caret {
+      display: inline-block;
+      width: 2px;
+      height: 1.15em;
+      background: var(--accent);
+      vertical-align: text-bottom;
+      margin-left: 1px;
+      animation: caret-blink 1s steps(1) infinite;
+    }
+
+    @keyframes caret-blink {
+      0%, 50% { opacity: 1; }
+      50.1%, 100% { opacity: 0; }
+    }
+
+    .editor-statusbar {
+      padding: 7px 14px;
+      background: var(--bg-secondary);
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Floating NSPanel HUD */
+    .floating-hud-wrap {
+      position: relative;
+      margin-top: 24px;
+      width: 100%;
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .hud-panel {
+      background: var(--bg-hud);
+      backdrop-filter: blur(22px) saturate(1.5);
+      -webkit-backdrop-filter: blur(22px) saturate(1.5);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-hud);
+      color: var(--text-primary);
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* State 1: Compact Pill */
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 99px;
+      min-height: 40px;
+    }
+
+    .waveform {
+      display: inline-flex;
+      align-items: center;
+      gap: 2.5px;
+      height: 16px;
+    }
+
+    .wave-bar {
+      width: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+      height: 5px;
+      animation: wave-idle 1.2s ease-in-out infinite;
+    }
+
+    .waveform.active .wave-bar {
+      animation: wave-talk 0.55s ease-in-out infinite alternate;
+    }
+
+    .wave-bar:nth-child(2) { animation-delay: 0.1s; height: 10px; }
+    .wave-bar:nth-child(3) { animation-delay: 0.22s; height: 14px; }
+    .wave-bar:nth-child(4) { animation-delay: 0.34s; height: 8px; }
+    .wave-bar:nth-child(5) { animation-delay: 0.16s; height: 12px; }
+
+    @keyframes wave-idle {
+      0%, 100% { transform: scaleY(0.6); opacity: 0.65; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+
+    @keyframes wave-talk {
+      0% { transform: scaleY(0.35); }
+      100% { transform: scaleY(1.25); }
+    }
+
+    .hud-chip {
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .hud-rtt {
+      font-size: 11.5px;
+      color: var(--green-text);
+      font-weight: 500;
+    }
+
+    /* State 2, 3, 5: Expanded Cards */
+    .hud-card {
+      width: 100%;
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .hud-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .hud-bilingual-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .hud-row-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .hud-source-text {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .hud-target-text {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .hud-divider {
+      height: 1px;
+      background: var(--border-hairline);
+    }
+
+    .hud-collapsible {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .hud-collapsible-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-weight: 500;
+      user-select: none;
+    }
+
+    .hud-collapsible-body {
+      margin-top: 6px;
+      line-height: 1.5;
+      color: var(--text-primary);
+    }
+
+    .hud-ai-stream {
+      font-size: 13.5px;
+      line-height: 1.6;
+      white-space: pre-line;
+      color: var(--text-primary);
+    }
+
+    .hud-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    .hud-note {
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* State 4: Done pill */
+    .hud-done {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 99px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    /* State 5: Error */
+    .hud-error-card {
+      border-color: rgba(220, 38, 38, 0.35);
+    }
+
+    .hud-error-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--red-text);
+    }
+
+    /* Module 2 & 3 Grid */
+    .mac-panels-grid {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+
+    @media (max-width: 1080px) {
+      .mac-panels-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Module 2: MenuBar Popover (~320px) */
+    .menubar-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .macos-top-strip {
+      width: 320px;
+      height: 26px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px 8px 0 0;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .menubar-active-icon {
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .menubar-popover {
+      width: 320px;
+      background: var(--bg-menubar);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      box-shadow: var(--shadow-popover);
+      margin-top: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .mb-conn-card {
+      width: 100%;
+      text-align: left;
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      transition: border-color 0.15s ease;
+    }
+
+    .mb-conn-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .mb-conn-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .mb-conn-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .mb-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .segmented {
+      display: grid;
+      background: var(--bg-tertiary);
+      padding: 2px;
+      border-radius: 8px;
+      gap: 2px;
+    }
+
+    .segmented-2 { grid-template-columns: 1fr 1fr; }
+    .segmented-4 { grid-template-columns: repeat(4, 1fr); }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: center;
+    }
+
+    .seg-btn.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Native Toggle Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 34px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-strong);
+      border-radius: 99px;
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+      transition: transform 0.18s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(14px);
+    }
+
+    .preset-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .preset-pill {
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 99px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .preset-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .preset-pill.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .preset-pills.dimmed .preset-pill:not(.active) {
+      opacity: 0.55;
+    }
+
+    .mb-disclosure {
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      overflow: hidden;
+    }
+
+    .mb-disclosure-btn {
+      width: 100%;
+      background: transparent;
+      border: none;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      color: var(--text-primary);
+    }
+
+    .mb-qr-body {
+      padding: 10px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-secondary);
+    }
+
+    .qr-box {
+      width: 78px;
+      height: 78px;
+      background: #FFFFFF;
+      padding: 5px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .history-item {
+      width: 100%;
+      text-align: left;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 7px;
+      padding: 6px 9px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      transition: border-color 0.15s ease;
+    }
+
+    .history-item:hover {
+      border-color: var(--border-strong);
+    }
+
+    .history-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-primary);
+    }
+
+    .history-badge {
+      font-size: 11px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .history-badge.copied {
+      color: var(--green-text);
+      font-weight: 600;
+    }
+
+    .mb-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 4px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .mb-footer-btn {
+      background: transparent;
+      border: none;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 4px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mb-footer-btn:hover {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    /* Module 3: Settings Window */
+    .settings-window {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-window);
+      overflow: hidden;
+    }
+
+    .settings-toolbar {
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border-hairline);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .settings-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 auto;
+    }
+
+    .settings-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .settings-tab:hover {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .settings-tab.active {
+      background: var(--bg-surface);
+      border-color: var(--border-hairline);
+      color: var(--accent-text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .settings-body {
+      padding: 20px 22px;
+      min-height: 495px;
+    }
+
+    .settings-group {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-secondary);
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+
+    .settings-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 11px 14px;
+      background: var(--bg-surface);
+    }
+
+    .settings-row + .settings-row {
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .settings-row-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .settings-row-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .settings-row-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .settings-group-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin: 0 0 8px 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 99px;
+    }
+
+    .status-ok { background: var(--green-soft); color: var(--green-text); }
+    .status-bt { background: var(--blue-bt-soft); color: var(--blue-bt-text); }
+    .status-warn { background: var(--amber-soft); color: var(--amber-text); }
+    .status-err { background: var(--red-soft); color: var(--red-text); }
+
+    /* Form Controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 640px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field-full {
+      grid-column: 1 / -1;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input, .textarea {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 13px;
+      transition: border-color 0.15s ease;
+    }
+
+    .input:focus, .textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .input-with-btn {
+      padding-right: 64px;
+    }
+
+    .input-inline-btn {
+      position: absolute;
+      right: 6px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-secondary);
+      font-size: 11px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .input-inline-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .textarea {
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .field-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .json-status {
+      font-size: 11.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .json-valid { color: var(--green-text); }
+    .json-invalid { color: var(--red-text); }
+
+    .test-result-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-secondary);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* Master-Detail Prompt Presets */
+    .master-detail {
+      display: grid;
+      grid-template-columns: 210px 1fr;
+      gap: 16px;
+      min-height: 430px;
+    }
+
+    @media (max-width: 680px) {
+      .master-detail {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .preset-master {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-secondary);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .preset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      flex: 1;
+    }
+
+    .preset-list-item {
+      width: 100%;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    .preset-list-item:hover {
+      background: var(--bg-tertiary);
+    }
+
+    .preset-list-item.active {
+      background: var(--accent);
+      color: #FFFFFF;
+      font-weight: 500;
+    }
+
+    .preset-kind-tag {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(128, 128, 128, 0.16);
+    }
+
+    .preset-list-item.active .preset-kind-tag {
+      background: rgba(255, 255, 255, 0.22);
+      color: #FFFFFF;
+    }
+
+    .preset-detail {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Module 4: Android Material 3 Phone Frame */
+    .android-layout {
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .android-layout {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+    }
+
+    .phone-bezel {
+      width: 376px;
+      background: #1C1F26;
+      border-radius: 42px;
+      padding: 11px;
+      box-shadow: var(--shadow-window), inset 0 0 0 2px rgba(255, 255, 255, 0.08);
+    }
+
+    .phone-screen {
+      background: var(--m3-surface);
+      color: var(--text-primary);
+      border-radius: 32px;
+      overflow: hidden;
+      min-height: 700px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .android-statusbar {
+      height: 32px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      position: relative;
+    }
+
+    .punch-hole {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #111318;
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .m3-topbar {
+      padding: 8px 14px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .m3-conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .m3-mac-name {
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 118px;
+    }
+
+    .m3-tonal-btn {
+      border: none;
+      background: var(--m3-container);
+      color: var(--text-primary);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 99px;
+      cursor: pointer;
+    }
+
+    .m3-tonal-btn:hover {
+      background: var(--m3-container-high);
+    }
+
+    .m3-body {
+      flex: 1;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .m3-chip-scroll {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+
+    .m3-chip-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .m3-chip {
+      flex-shrink: 0;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .m3-chip.selected {
+      background: var(--m3-primary-container);
+      border-color: transparent;
+      color: var(--m3-on-primary-container);
+      font-weight: 600;
+    }
+
+    .m3-echo-card {
+      flex: 1;
+      min-height: 210px;
+      background: var(--m3-container);
+      border-radius: 16px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .m3-echo-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .m3-echo-content {
+      flex: 1;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+    }
+
+    .m3-thumb-zone {
+      padding-top: 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .m3-ptt-btn {
+      width: 100%;
+      height: 68px;
+      border-radius: 22px;
+      border: none;
+      background: var(--m3-primary);
+      color: var(--m3-on-primary);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      user-select: none;
+      touch-action: none;
+      transition: background-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .m3-ptt-btn.recording {
+      background: #15803D;
+      color: #FFFFFF;
+      transform: scale(0.985);
+    }
+
+    .m3-ptt-btn.cancelling {
+      background: var(--red);
+      color: #FFFFFF;
+      transform: translateY(-6px) scale(0.98);
+    }
+
+    .m3-ptt-btn .ptt-waveform {
+      display: none;
+    }
+
+    .m3-ptt-btn.recording:not(.cancelling) .ptt-waveform {
+      display: inline-flex;
+    }
+
+    .m3-ptt-btn.recording:not(.cancelling) .ptt-waveform .wave-bar {
+      background: #FFFFFF;
+    }
+
+    .m3-cancel-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      height: 18px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .m3-cancel-hint.active-cancel {
+      color: var(--red-text);
+      font-weight: 600;
+    }
+
+    /* Android Page 2: Connect Mac */
+    .m3-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .m3-tab-btn {
+      border: none;
+      background: transparent;
+      padding: 10px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+
+    .m3-tab-btn.active {
+      color: var(--m3-primary);
+      border-bottom-color: var(--m3-primary);
+    }
+
+    .m3-list-card {
+      background: var(--m3-container);
+      border-radius: 14px;
+      padding: 11px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .m3-list-card.connected {
+      border-color: var(--m3-primary);
+      background: var(--m3-primary-container);
+    }
+
+    .m3-info-box {
+      background: var(--m3-container);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    /* Android Bottom Navigation */
+    .m3-bottom-nav {
+      height: 60px;
+      background: var(--m3-container);
+      border-top: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 4px 12px 8px;
+    }
+
+    .m3-nav-item {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .m3-nav-pill {
+      padding: 3px 16px;
+      border-radius: 99px;
+      display: grid;
+      place-items: center;
+    }
+
+    .m3-nav-item.active {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .m3-nav-item.active .m3-nav-pill {
+      background: var(--m3-primary-container);
+      color: var(--m3-on-primary-container);
+    }
+
+    .gesture-bar {
+      width: 112px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--text-muted);
+      opacity: 0.45;
+      margin: 0 auto 6px;
+    }
+
+    /* Companion Protocol / Interaction Inspector beside Phone */
+    .protocol-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .protocol-log {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 10px 12px;
+      height: 300px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .log-line {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+    }
+
+    .log-dir {
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .log-tx { color: var(--accent-text); }
+    .log-rx { color: var(--green-text); }
+    .log-sys { color: var(--amber-text); }
+
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 999;
+      background: var(--text-primary);
+      color: var(--text-inverse);
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-hud);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- Sticky Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 12v2M8 8v8M12 5v14M16 9v6M20 11v2" />
+          </svg>
+        </span>
+        <span>SpeakToText</span>
+        <span class="brand-tag">v4 原型交互</span>
+      </div>
+
+      <nav class="nav-links" aria-label="界面模块导航">
+        <a class="nav-link" href="#sec-hud">悬浮预览框</a>
+        <a class="nav-link" href="#sec-menubar">菜单栏面板</a>
+        <a class="nav-link" href="#sec-settings">设置窗口</a>
+        <a class="nav-link" href="#sec-android">Android 端</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="sync-badge" id="globalSyncBadge" title="双端 SYNC_CONFIG 实时联动状态">
+          <span class="dot dot-green" id="globalSyncDot"></span>
+          <span id="globalSyncText" class="tabular">Wi-Fi · 2ms · 中文 · AI 关</span>
+        </div>
+        <button class="btn" id="themeToggleBtn" type="button" aria-label="切换浅色或深色模式">
+          <svg class="icon-sm" id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-sm hidden" id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <span id="themeToggleLabel">深色模式</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- Module 1: Floating HUD + Live Typing Demo -->
+    <section class="section-block" id="sec-hud">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Mac 端无焦点悬浮预览框 (Floating HUD) 与边说边进输入框</h2>
+          <p class="section-desc">说话同时通过 CGEvent Unicode 直输当前光标，LCP 差量仅修正末尾同音字且绝不越界删除已有内容；切换 5 种状态并播放实时动画。</p>
+        </div>
+      </div>
+
+      <div class="hud-toolbar">
+        <div class="state-tabs" role="tablist" aria-label="HUD 状态切换">
+          <button class="state-tab active" data-hud-state="1" type="button">① 边说边进输入框</button>
+          <button class="state-tab" data-hud-state="2" type="button">② 中 → 英 实时互译</button>
+          <button class="state-tab" data-hud-state="3" type="button">③ AI 后处理中</button>
+          <button class="state-tab" data-hud-state="4" type="button">④ ✓ 已输入</button>
+          <button class="state-tab" data-hud-state="5" type="button">⑤ AI 异常兜底</button>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-primary" id="playLiveDemoBtn" type="button">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>播放边说边打字演示</span>
+          </button>
+          <button class="btn" id="simulateCancelBtn" type="button" title="演示上滑取消后仅撤回本次已注入文字">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            <span>模拟上滑撤回</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-stage">
+        <!-- Simulated macOS Editor Window -->
+        <div class="mac-editor-win" id="simEditorWin" data-editor="notes">
+          <div class="mac-titlebar">
+            <div class="traffic-lights" aria-hidden="true">
+              <span class="tl tl-red"></span>
+              <span class="tl tl-yellow"></span>
+              <span class="tl tl-green"></span>
+            </div>
+            <span class="mac-title-text" id="editorTitleText">备忘录 — 语音联调记录</span>
+            <div class="editor-switcher">
+              <button class="editor-sw-btn active" data-editor-type="notes" type="button">备忘录</button>
+              <button class="editor-sw-btn" data-editor-type="vscode" type="button">VS Code</button>
+            </div>
+          </div>
+
+          <div class="editor-body">
+            <div class="editor-gutter" aria-hidden="true">1<br>2<br>3<br>4<br>5</div>
+            <div class="editor-content"><span class="text-existing" id="editorExistingText">会议纪要：
+1. 本周重点推进手机端到 Mac 的语音实时上屏，当前备注：</span><span class="text-injected" id="editorInjectedText"></span><span class="caret" aria-hidden="true"></span></div>
+          </div>
+
+          <div class="editor-statusbar">
+            <span id="lcpTelemetry" class="mono">LiveTextDiffer · 会话已注入 0 字 · 原有文字受保护 (退格上限=0)</span>
+            <span id="editorMethodTag" class="mono">CGEvent.keyboardSetUnicodeString (&lt;2ms · 不碰剪贴板)</span>
+          </div>
+        </div>
+
+        <!-- Floating NSPanel HUD -->
+        <div class="floating-hud-wrap">
+          <!-- State 1: Compact Pill -->
+          <div class="hud-panel hud-pill" id="hudView1">
+            <span class="dot dot-green"></span>
+            <div class="waveform active" aria-hidden="true">
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+            </div>
+            <span class="hud-chip" id="hud1LangChip">中文</span>
+            <span class="hud-rtt mono" id="hud1Rtt">Wi-Fi · 3ms</span>
+            <span style="font-size:12px; color:var(--text-secondary);" id="hud1LiveState">边说边直输中</span>
+          </div>
+
+          <!-- State 2: Bilingual Live Translation -->
+          <div class="hud-panel hud-card hidden" id="hudView2">
+            <div class="hud-card-header">
+              <span style="display:inline-flex; align-items:center; gap:6px; font-weight:600; color:var(--text-primary);">
+                <span class="dot dot-green"></span>
+                中 → 英 实时互译 · 原文对照
+              </span>
+              <span class="mono" style="color:var(--green-text);">Wi-Fi · 3ms · TranslationSession</span>
+            </div>
+            <div class="hud-bilingual-row">
+              <span class="hud-row-label">中文原文（实时核对）</span>
+              <span class="hud-source-text" id="hud2Source">我们今天把端到端延迟压到了三毫秒以内，等下发一版测试包。</span>
+            </div>
+            <div class="hud-divider"></div>
+            <div class="hud-bilingual-row">
+              <span class="hud-row-label">实时英文译文（同步直输光标）</span>
+              <span class="hud-target-text" id="hud2Target">We reduced the end-to-end latency under 3 ms today, and we'll ship a test build shortly.</span>
+            </div>
+          </div>
+
+          <!-- State 3: AI Post-processing -->
+          <div class="hud-panel hud-card hidden" id="hudView3">
+            <div class="hud-card-header">
+              <span style="display:inline-flex; align-items:center; gap:6px; font-weight:600; color:var(--text-primary);">
+                <span class="dot dot-green"></span>
+                AI 后处理中 · 总结为 1、2、3 点
+              </span>
+              <span class="hud-chip mono">关闭思考 · SSE 流式</span>
+            </div>
+            <div class="hud-collapsible">
+              <div class="hud-collapsible-head" id="hudRawToggleBtn" role="button" tabindex="0" aria-expanded="false">
+                <span>语音原文（点击展开/折叠 · 已保留防丢失）</span>
+                <span id="hudRawChevron">展开</span>
+              </div>
+              <div class="hud-collapsible-body hidden" id="hudRawBody">
+                嗯那个今天主要同步三件事，第一是把 Android 到 Mac 的 Wi-Fi 帧延迟降到了 3 毫秒以内，第二是蓝牙通道已经能在没网的时候直接连，第三就是明天上午把测试包发给设计同学过一遍。
+              </div>
+            </div>
+            <div class="hud-ai-stream" id="hud3Stream">1. Wi-Fi 传输帧延迟已优化至 3ms 以内
+2. 经典蓝牙 RFCOMM 通道已就绪，支持无网直连
+3. 计划明日上午分发测试包供设计团队验收</div>
+            <div class="hud-actions">
+              <span style="font-size:11.5px; color:var(--text-muted);">多行内容将以剪贴板保护 ⌘V 安全落入（防聊天框误发）</span>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm" id="hud3UseRawBtn" type="button">上屏原文</button>
+                <button class="btn btn-sm btn-danger" id="hud3CancelBtn" type="button">取消</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- State 4: Done -->
+          <div class="hud-panel hud-done hidden" id="hudView4">
+            <svg class="icon" style="color:var(--green);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            <span id="hud4Text">已输入</span>
+            <span class="mono" style="font-size:11.5px; color:var(--text-secondary);" id="hud4Sub">85ms · 定稿完成</span>
+          </div>
+
+          <!-- State 5: AI Error Fallback -->
+          <div class="hud-panel hud-card hud-error-card hidden" id="hudView5">
+            <div class="hud-error-head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span>AI 后处理异常（请求超时 15s）— 已保留本次语音原文</span>
+            </div>
+            <div class="hud-collapsible" style="background:var(--red-soft); border-color:rgba(220,38,38,0.2);">
+              <div class="hud-collapsible-body" style="margin-top:0;" id="hud5RawText">
+                今天主要同步三件事，第一是把 Wi-Fi 帧延迟降到了 3 毫秒以内，第二是蓝牙无网直连已经跑通，第三是明天上午发测试包。
+              </div>
+            </div>
+            <div class="hud-actions" style="justify-content:flex-end;">
+              <button class="btn btn-sm" id="hud5CloseBtn" type="button">关闭</button>
+              <button class="btn btn-sm" id="hud5RetryBtn" type="button">重试</button>
+              <button class="btn btn-sm btn-primary" id="hud5InjectRawBtn" type="button">直接上屏原文</button>
+            </div>
+          </div>
+
+          <span class="hud-note">无焦点 NSPanel HUD · 浮于窗口上方但绝不抢占编辑器输入焦点</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 2 & 3: MenuBar Popover & Settings Window -->
+    <section class="section-block" id="sec-menubar">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Mac 端菜单栏下拉面板与偏好设置窗口</h2>
+          <p class="section-desc">左侧为菜单栏 Popover（~320px），右侧为 3 标签设置窗口；任一处修改模式、AI 开关或自定义预设，双端状态即时同步。</p>
+        </div>
+      </div>
+
+      <div class="mac-panels-grid">
+        <!-- Module 2: MenuBar Popover -->
+        <div class="menubar-stage">
+          <div class="macos-top-strip" aria-hidden="true">
+            <span class="menubar-active-icon">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12v2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg>
+              <span class="mono" style="font-size:10.5px;" id="mbStripRtt">2ms</span>
+            </span>
+            <span>Wi-Fi</span>
+            <span>13:55</span>
+          </div>
+
+          <div class="menubar-popover" role="region" aria-label="Mac 菜单栏面板">
+            <!-- Connection Status Card -->
+            <button class="mb-conn-card" id="mbConnToggleBtn" type="button" title="点击切换模拟 Wi-Fi / 蓝牙 / 等待连接">
+              <div>
+                <div class="mb-conn-title">
+                  <span class="dot dot-green" id="mbConnDot"></span>
+                  <span id="mbConnChannel" class="tabular">Wi-Fi · 2ms</span>
+                </div>
+                <div class="mb-conn-sub" id="mbConnDevice">已连接手机：Pixel 9 Pro</div>
+              </div>
+              <span class="status-pill status-ok" id="mbConnBadge">切换</span>
+            </button>
+
+            <!-- Injection Timing -->
+            <div>
+              <div class="mb-label">
+                <span>输入时机</span>
+                <span style="font-weight:400; color:var(--text-muted);">即时生效</span>
+              </div>
+              <div class="segmented segmented-2" id="mbTimingSeg">
+                <button class="seg-btn active" data-timing="live" type="button">边说边进输入框</button>
+                <button class="seg-btn" data-timing="end" type="button">松手后上屏</button>
+              </div>
+            </div>
+
+            <!-- Language & Translation 4-in-1 -->
+            <div>
+              <div class="mb-label"><span>语言与实时互译</span></div>
+              <div class="segmented segmented-4" id="mbLangSeg">
+                <button class="seg-btn active" data-lang="zh_to_zh" type="button">中文</button>
+                <button class="seg-btn" data-lang="en_to_en" type="button">英文</button>
+                <button class="seg-btn" data-lang="zh_to_en" type="button">中 → 英</button>
+                <button class="seg-btn" data-lang="en_to_zh" type="button">英 → 中</button>
+              </div>
+            </div>
+
+            <!-- AI Switch + Presets -->
+            <div>
+              <div class="mb-label">
+                <span>AI 后处理</span>
+                <label class="switch" aria-label="AI 后处理总开关">
+                  <input type="checkbox" id="mbAiToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="preset-pills dimmed" id="mbPresetPills"></div>
+            </div>
+
+            <!-- Collapsible QR Pairing -->
+            <div class="mb-disclosure">
+              <button class="mb-disclosure-btn" id="mbQrToggleBtn" type="button" aria-expanded="false">
+                <span style="display:inline-flex; align-items:center; gap:6px;">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg>
+                  扫码配对 / 局域网地址
+                </span>
+                <span id="mbQrChevron" style="color:var(--text-muted); font-size:11px;">展开</span>
+              </button>
+              <div class="mb-qr-body hidden" id="mbQrBody">
+                <div class="qr-box" aria-label="配对二维码">
+                  <svg viewBox="0 0 29 29" width="100%" height="100%" shape-rendering="crispEdges">
+                    <rect width="29" height="29" fill="#FFFFFF"/>
+                    <!-- Top-left finder -->
+                    <path fill="#111318" d="M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3z"/>
+                    <!-- Top-right finder -->
+                    <path fill="#111318" d="M21 1h7v7h-7zM22 2v5h5V2zM23 3h3v3h-3z"/>
+                    <!-- Bottom-left finder -->
+                    <path fill="#111318" d="M1 21h7v7H1zM2 22v5h5v-5zM3 23h3v3H3z"/>
+                    <!-- Deterministic data modules -->
+                    <path fill="#111318" d="M10 1h2v2h-2zM14 1h3v1h-3zM18 2h2v2h-2zM10 4h1v3h-1zM13 4h2v2h-2zM16 5h3v1h-3zM11 8h2v2h-2zM15 8h2v1h-2zM18 7h2v3h-2zM1 10h2v2H1zM5 10h3v1H5zM2 13h2v2H2zM6 12h3v2H6zM10 11h3v3h-3zM15 11h2v2h-2zM19 11h2v3h-2zM23 10h2v2h-2zM26 11h2v2h-2zM1 16h3v2H1zM5 15h2v3H5zM9 15h2v2H9zM13 15h3v2h-3zM17 16h2v2h-2zM21 15h3v2h-3zM25 14h3v2h-3zM10 19h2v2h-2zM14 19h3v2h-3zM19 18h2v3h-2zM23 19h2v2h-2zM26 18h2v3h-2zM10 23h2v2h-2zM13 22h2v3h-2zM17 22h2v2h-2zM20 22h3v2h-3zM25 22h3v2h-3zM11 26h3v2h-3zM16 25h2v3h-2zM21 26h2v2h-2zM24 25h4v3h-4z"/>
+                  </svg>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:5px; min-width:0;">
+                  <div class="mono" style="font-size:12px; font-weight:600;">192.168.31.104:58420</div>
+                  <div style="font-size:11px; color:var(--text-secondary);">Bonjour: _speaktotext._tcp</div>
+                  <button class="btn btn-sm" id="mbCopyIpBtn" type="button" style="width:fit-content;">复制地址</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Recent 3 History Items -->
+            <div>
+              <div class="mb-label">
+                <span>最近语音历史（点击复制）</span>
+              </div>
+              <div class="history-list" id="mbHistoryList">
+                <button class="history-item" data-copy="今天下午三点在会议室过一下新版语音上屏延迟数据。" type="button">
+                  <span class="history-text">今天下午三点在会议室过一下新版语音上屏延迟数据。</span>
+                  <span class="history-badge">复制</span>
+                </button>
+                <button class="history-item" data-copy="We reduced the end-to-end latency under 3 ms today." type="button">
+                  <span class="history-text">We reduced the end-to-end latency under 3 ms today.</span>
+                  <span class="history-badge">复制</span>
+                </button>
+                <button class="history-item" data-copy="1. Wi-Fi 帧延迟 &lt;3ms  2. 蓝牙无网兜底就绪" type="button">
+                  <span class="history-text">1. Wi-Fi 帧延迟 &lt;3ms  2. 蓝牙无网兜底就绪</span>
+                  <span class="history-badge">复制</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="mb-footer">
+              <button class="mb-footer-btn" id="mbOpenSettingsBtn" type="button">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>偏好设置…</span>
+              </button>
+              <button class="mb-footer-btn" id="mbQuitBtn" type="button">
+                <span>退出</span>
+                <span class="mono" style="font-size:11px; color:var(--text-muted);">⌘Q</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Module 3: Settings Window -->
+        <div class="settings-window" id="sec-settings" role="region" aria-label="Mac 设置窗口">
+          <div class="settings-toolbar">
+            <div class="traffic-lights" aria-hidden="true">
+              <span class="tl tl-red"></span>
+              <span class="tl tl-yellow"></span>
+              <span class="tl tl-green"></span>
+            </div>
+            <div class="settings-tabs" role="tablist" aria-label="设置标签页">
+              <button class="settings-tab active" data-settings-tab="conn" type="button">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span>连接与权限</span>
+              </button>
+              <button class="settings-tab" data-settings-tab="ai" type="button">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+                <span>AI 接口</span>
+              </button>
+              <button class="settings-tab" data-settings-tab="prompts" type="button">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                <span>Prompt 预设</span>
+              </button>
+            </div>
+            <span style="width:45px;" aria-hidden="true"></span>
+          </div>
+
+          <div class="settings-body">
+            <!-- Tab 1: Connection & Permissions -->
+            <div id="tabConn">
+              <div class="settings-group-title">双通道监听服务</div>
+              <div class="settings-group">
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">局域网 Wi-Fi TCP 服务</span>
+                    <span class="settings-row-sub">启用 <span class="mono">TCP_NODELAY</span> 禁用 Nagle 攒包 + Bonjour (<span class="mono">_speaktotext._tcp</span>) 端口 <span class="mono">58420</span></span>
+                  </div>
+                  <label class="switch" aria-label="Wi-Fi TCP 服务开关">
+                    <input type="checkbox" id="setWifiSwitch" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">经典蓝牙 RFCOMM (SPP) 服务</span>
+                    <span class="settings-row-sub">IOBluetooth 串口协议，脱离 Wi-Fi 或公司隔离网络时可直连已配对手机</span>
+                  </div>
+                  <label class="switch" aria-label="经典蓝牙 RFCOMM 开关">
+                    <input type="checkbox" id="setBtSwitch" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="settings-group-title">系统权限与离线资源诊断</div>
+              <div class="settings-group">
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">辅助功能 (Accessibility)</span>
+                    <span class="settings-row-sub">用于 <span class="mono">CGEvent</span> 毫秒直输当前光标及 LCP 差量退格修正</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="status-pill status-ok">已授权</span>
+                    <button class="btn btn-sm perm-action-btn" data-perm="辅助功能" type="button">前往设置</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">语音识别 (Speech Recognition)</span>
+                    <span class="settings-row-sub">macOS 26 端侧 <span class="mono">SpeechAnalyzer</span> 常驻神经网络引擎</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="status-pill status-ok">已授权</span>
+                    <button class="btn btn-sm perm-action-btn" data-perm="语音识别" type="button">前往设置</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">蓝牙 (Bluetooth)</span>
+                    <span class="settings-row-sub">用于经典蓝牙 RFCOMM 频道监听与手机直连</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="status-pill status-ok">已授权</span>
+                    <button class="btn btn-sm perm-action-btn" data-perm="蓝牙" type="button">前往设置</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">本地网络 (Local Network)</span>
+                    <span class="settings-row-sub">用于 Bonjour mDNS 自动发现与局域网低延迟传输</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="status-pill status-ok">已授权</span>
+                    <button class="btn btn-sm perm-action-btn" data-perm="本地网络" type="button">前往设置</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">中 ↔ 英 离线翻译语言包</span>
+                    <span class="settings-row-sub">端侧 <span class="mono">TranslationSession</span> 离线实时翻译资源（约 420 MB）</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="status-pill status-ok" id="transPackStatus">已就绪</span>
+                    <button class="btn btn-sm" id="transPackBtn" type="button">下载/校验</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: AI Interface (STRICTLY MANUAL OpenAI-Compatible ONLY, NO provider dropdown/presets) -->
+            <div id="tabAi" class="hidden">
+              <div class="settings-group">
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-title">启用可选 AI 后处理</span>
+                    <span class="settings-row-sub">纯手动 OpenAI 兼容模式，所有连接参数由您自行填写</span>
+                  </div>
+                  <label class="switch" aria-label="设置页 AI 后处理开关">
+                    <input type="checkbox" id="setAiSwitch" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <div class="field field-full">
+                  <label class="field-label" for="aiBaseUrl">
+                    <span>Base URL（OpenAI 兼容接口地址）</span>
+                    <span class="mono" style="font-weight:400; font-size:11px; color:var(--text-muted);">自动规范化 /chat/completions</span>
+                  </label>
+                  <input class="input mono" id="aiBaseUrl" type="url" value="https://api.example.com/v1" placeholder="https://your-endpoint.example/v1" />
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="aiApiKey">
+                    <span>API Key</span>
+                  </label>
+                  <div class="input-wrap">
+                    <input class="input input-with-btn mono" id="aiApiKey" type="password" value="sk-manual-key-demo-9f2a" placeholder="输入您的 API Key" />
+                    <button class="input-inline-btn" id="toggleApiKeyBtn" type="button">显示</button>
+                  </div>
+                  <span class="field-hint">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    加密存储于 macOS Keychain 钥匙串
+                  </span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="aiModel">
+                    <span>Model 名称</span>
+                  </label>
+                  <input class="input mono" id="aiModel" type="text" value="custom-chat-model" placeholder="手动输入模型 ID" />
+                  <span class="field-hint">支持任意 OpenAI 兼容模型标识</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="aiTemperature">
+                    <span>Temperature</span>
+                    <span class="mono" id="aiTempVal">0.2</span>
+                  </label>
+                  <input id="aiTemperature" type="range" min="0" max="2" step="0.1" value="0.2" style="width:100%; accent-color:var(--accent);" />
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="aiTimeout">
+                    <span>Timeout 超时时间（秒）</span>
+                  </label>
+                  <input class="input mono" id="aiTimeout" type="number" min="3" max="120" value="15" />
+                </div>
+
+                <div class="field field-full" style="border-top:1px solid var(--border-hairline); padding-top:12px; margin-top:2px;">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:4px;">
+                    <div>
+                      <div style="font-size:12.5px; font-weight:600;">关闭思考模式（默认开启）</div>
+                      <div style="font-size:11.5px; color:var(--text-secondary);">将下方附加 JSON 参数浅合并至请求体，并自动忽略 <span class="mono">reasoning_content</span> 与剥离 <span class="mono">&lt;think&gt;</span> 标签</div>
+                    </div>
+                    <label class="switch" aria-label="关闭思考开关">
+                      <input type="checkbox" id="aiDisableThinking" checked />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+
+                  <label class="field-label" for="aiExtraJson">
+                    <span>关闭思考附加 JSON 参数（可手动编辑）</span>
+                  </label>
+                  <textarea class="textarea mono" id="aiExtraJson" rows="3" spellcheck="false">{"enable_thinking": false}</textarea>
+                  <div class="json-status json-valid" id="aiJsonStatus">
+                    <span>✓ JSON 格式有效（将浅合并至请求体）</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px;">
+                <span style="font-size:11.5px; color:var(--text-muted);">采用 SSE 流式请求 + HTTP/2 Keep-Alive 复用</span>
+                <button class="btn btn-primary" id="aiTestConnBtn" type="button">测试连接</button>
+              </div>
+              <div class="test-result-box hidden" id="aiTestResult"></div>
+            </div>
+
+            <!-- Tab 3: Prompt Presets (Master-Detail) -->
+            <div id="tabPrompts" class="hidden">
+              <div class="master-detail">
+                <div class="preset-master">
+                  <div class="preset-list" id="presetMasterList" role="listbox" aria-label="Prompt 预设列表"></div>
+                  <button class="btn btn-sm" id="addPresetBtn" type="button" style="width:100%; margin-top:6px;">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    <span>新建预设</span>
+                  </button>
+                </div>
+
+                <div class="preset-detail">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <span class="status-pill status-ok" id="presetKindBadge">内置预设</span>
+                    <div style="display:flex; gap:6px;">
+                      <button class="btn btn-sm" id="resetPresetBtn" type="button">恢复默认</button>
+                      <button class="btn btn-sm btn-danger hidden" id="deletePresetBtn" type="button">删除预设</button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="presetNameInput">预设名称</label>
+                    <input class="input" id="presetNameInput" type="text" />
+                  </div>
+
+                  <div class="field" style="flex:1;">
+                    <label class="field-label" for="presetPromptInput">
+                      <span>System Prompt 正文</span>
+                      <span class="mono" style="font-weight:400; font-size:11px; color:var(--text-muted);" id="presetCharCount">0 字</span>
+                    </label>
+                    <textarea class="textarea" id="presetPromptInput" rows="10" style="flex:1; min-height:210px;"></textarea>
+                  </div>
+
+                  <span style="font-size:11.5px; color:var(--text-muted);">修改后自动保存，并同步更新菜单栏胶囊与 Android 端预设列表。</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 4: Android Native App (Jetpack Compose / Material 3) -->
+    <section class="section-block" id="sec-android">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Android 端原生客户端 (Jetpack Compose · Material 3)</h2>
+          <p class="section-desc">单手大拇指操作布局，支持「按住说话（上滑取消自动撤回 Mac 已注入文字）」与「点按连续说」，支持 Wi-Fi mDNS 与经典蓝牙 RFCOMM 双通道。</p>
+        </div>
+      </div>
+
+      <div class="android-layout">
+        <!-- Phone Frame -->
+        <div class="phone-bezel">
+          <div class="phone-screen">
+            <div class="android-statusbar">
+              <span>9:41</span>
+              <span class="punch-hole" aria-hidden="true"></span>
+              <span class="mono" style="font-size:11px;">5G · 92%</span>
+            </div>
+
+            <!-- Page 1: Voice Input Main Screen -->
+            <div id="andPageVoice" style="display:flex; flex-direction:column; flex:1;">
+              <div class="m3-topbar">
+                <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+                  <span class="m3-conn-pill status-ok" id="andConnPill">
+                    <span class="dot dot-green" id="andConnDot"></span>
+                    <span id="andConnText" class="tabular">Wi-Fi · 2ms</span>
+                  </span>
+                  <span class="m3-mac-name" id="andMacName">Maxwell 的 MacBook Pro</span>
+                </div>
+                <button class="m3-tonal-btn" id="andSwitchDeviceBtn" type="button">切设备</button>
+              </div>
+
+              <div class="m3-body">
+                <!-- Language / Translation 4-in-1 -->
+                <div class="segmented segmented-4" id="andLangSeg">
+                  <button class="seg-btn active" data-lang="zh_to_zh" type="button">中文</button>
+                  <button class="seg-btn" data-lang="en_to_en" type="button">英文</button>
+                  <button class="seg-btn" data-lang="zh_to_en" type="button">中 → 英</button>
+                  <button class="seg-btn" data-lang="en_to_zh" type="button">英 → 中</button>
+                </div>
+
+                <!-- AI Preset Horizontal Scroll Chips -->
+                <div class="m3-chip-scroll" id="andPresetChips" aria-label="AI 预设选择"></div>
+
+                <!-- Real-time Echo Card -->
+                <div class="m3-echo-card">
+                  <div class="m3-echo-header">
+                    <span id="andEchoStatus">准备就绪 · 20ms 低延迟采音</span>
+                    <button class="btn btn-sm" id="andCopyEchoBtn" type="button">复制</button>
+                  </div>
+                  <div class="m3-echo-content" id="andEchoText">按住底部大按钮说话，文字将实时进入 Mac 当前光标；上滑可安全撤回本次已输入文字。</div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-muted);" class="mono">
+                    <span id="andFrameStat">16kHz · 16bit · Mono (640B/帧)</span>
+                    <span id="andTimingTag">实时直输</span>
+                  </div>
+                </div>
+
+                <!-- Bottom Ergonomic Thumb Zone -->
+                <div class="m3-thumb-zone">
+                  <div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <div class="segmented segmented-2" id="andTalkModeSeg" style="width:190px;">
+                      <button class="seg-btn active" data-talk-mode="hold" type="button">按住说话</button>
+                      <button class="seg-btn" data-talk-mode="tap" type="button">点按连续说</button>
+                    </div>
+                    <button class="btn btn-sm" id="andSimSwipeCancelBtn" type="button" title="桌面鼠标无法便捷上滑时，点击模拟上滑取消">模拟上滑取消</button>
+                  </div>
+
+                  <div class="m3-cancel-hint" id="andCancelHint">按住讲话 · 向上滑动可取消本次输入</div>
+
+                  <button class="m3-ptt-btn" id="andPttBtn" type="button">
+                    <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    <div class="waveform active ptt-waveform" aria-hidden="true">
+                      <span class="wave-bar"></span>
+                      <span class="wave-bar"></span>
+                      <span class="wave-bar"></span>
+                      <span class="wave-bar"></span>
+                      <span class="wave-bar"></span>
+                    </div>
+                    <span id="andPttLabel">按住 说话</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Page 2: Connect Mac -->
+            <div id="andPageConnect" class="hidden" style="display:flex; flex-direction:column; flex:1;">
+              <div class="m3-topbar">
+                <span style="font-size:15px; font-weight:600;">连接 Mac</span>
+                <span class="mono" style="font-size:11px; color:var(--text-secondary);">双通道切换</span>
+              </div>
+
+              <div class="m3-tabs">
+                <button class="m3-tab-btn active" data-and-conn-tab="wifi" type="button">Wi-Fi 局域网（超低延迟）</button>
+                <button class="m3-tab-btn" data-and-conn-tab="bt" type="button">经典蓝牙（无网可用）</button>
+              </div>
+
+              <!-- Wi-Fi Subpage -->
+              <div class="m3-body" id="andConnWifi">
+                <div style="display:flex; align-items:center; justify-content:space-between; font-size:12px; color:var(--text-secondary);">
+                  <span>mDNS 自动发现的 Mac</span>
+                  <span style="color:var(--green-text); font-weight:500;">扫描中…</span>
+                </div>
+
+                <div class="m3-list-card connected" data-mac-name="Maxwell 的 MacBook Pro" data-mac-channel="wifi" data-mac-rtt="2">
+                  <div>
+                    <div style="font-size:13.5px; font-weight:600;">Maxwell 的 MacBook Pro</div>
+                    <div class="mono" style="font-size:11px; color:var(--text-secondary);">192.168.31.104:58420 · ~2ms</div>
+                  </div>
+                  <span class="status-pill status-ok">已连接</span>
+                </div>
+
+                <div class="m3-list-card" data-mac-name="Studio Mac mini" data-mac-channel="wifi" data-mac-rtt="3">
+                  <div>
+                    <div style="font-size:13.5px; font-weight:600;">Studio Mac mini</div>
+                    <div class="mono" style="font-size:11px; color:var(--text-secondary);">192.168.31.88:58420 · ~3ms</div>
+                  </div>
+                  <span class="m3-tonal-btn">连接</span>
+                </div>
+
+                <div style="display:flex; gap:8px;">
+                  <button class="btn" id="andScanQrBtn" type="button" style="flex:1;">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+                    <span>扫码配对</span>
+                  </button>
+                  <button class="btn" id="andManualIpToggle" type="button" style="flex:1;">手动输入 IP</button>
+                </div>
+
+                <div class="m3-info-box hidden" id="andManualIpBox" style="display:flex; flex-direction:column; gap:8px;">
+                  <div style="display:flex; gap:6px;">
+                    <input class="input mono" id="andManualIpInput" type="text" value="192.168.31.104" placeholder="Mac 局域网 IP" style="flex:2; font-size:12px;" />
+                    <input class="input mono" id="andManualPortInput" type="text" value="58420" placeholder="端口" style="flex:1; font-size:12px;" />
+                  </div>
+                  <button class="btn btn-sm btn-primary" id="andManualConnectBtn" type="button">通过 TCP_NODELAY 连接</button>
+                </div>
+
+                <div class="m3-info-box">
+                  <div style="font-weight:600; color:var(--text-primary); margin-bottom:3px;">USB 有线极速通道 (adb reverse &lt;1ms)</div>
+                  <div>插上 USB 调试线后在电脑执行以下命令，手机连接 <span class="mono">127.0.0.1:58420</span> 即可：</div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:6px;">
+                    <code class="mono" style="font-size:11px; color:var(--accent-text);">adb reverse tcp:58420 tcp:58420</code>
+                    <button class="btn btn-sm" id="copyAdbBtn" type="button">复制</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Bluetooth Subpage -->
+              <div class="m3-body hidden" id="andConnBt">
+                <div style="font-size:12px; color:var(--text-secondary);">已配对 Mac 设备（经典蓝牙 RFCOMM · 脱离 Wi-Fi 可用）</div>
+
+                <div class="m3-list-card" data-mac-name="Maxwell 的 MacBook Pro" data-mac-channel="bt" data-mac-rtt="22">
+                  <div>
+                    <div style="font-size:13.5px; font-weight:600;">Maxwell 的 MacBook Pro</div>
+                    <div class="mono" style="font-size:11px; color:var(--text-secondary);">RFCOMM SPP · 预期延迟 15~40ms</div>
+                  </div>
+                  <span class="status-pill status-bt">蓝牙直连</span>
+                </div>
+
+                <div class="m3-list-card" data-mac-name="MacBook Air M3" data-mac-channel="bt" data-mac-rtt="26">
+                  <div>
+                    <div style="font-size:13.5px; font-weight:600;">MacBook Air M3</div>
+                    <div class="mono" style="font-size:11px; color:var(--text-secondary);">已系统配对 · RFCOMM 待连</div>
+                  </div>
+                  <span class="m3-tonal-btn">连接</span>
+                </div>
+
+                <div class="m3-info-box" style="display:flex; flex-direction:column; gap:6px;">
+                  <div style="font-weight:600; color:var(--text-primary);">系统蓝牙配对引导</div>
+                  <div>1. 若列表为空，请先在手机与 Mac 的系统「蓝牙」设置中完成一次设备配对。</div>
+                  <div>2. 确认 Mac 端设置已开启「经典蓝牙 RFCOMM (SPP) 服务」。</div>
+                  <div>3. 点击上方已配对 Mac 即可无网直连，支持 32KB/s 实时 PCM 音频流。</div>
+                  <button class="btn btn-sm" id="andOpenSysBtBtn" type="button" style="width:fit-content; margin-top:4px;">打开系统蓝牙设置</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Material 3 Bottom Navigation -->
+            <div class="m3-bottom-nav">
+              <button class="m3-nav-item active" data-and-page="voice" type="button">
+                <span class="m3-nav-pill">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                </span>
+                <span>语音输入</span>
+              </button>
+              <button class="m3-nav-item" data-and-page="connect" type="button">
+                <span class="m3-nav-pill">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                </span>
+                <span>连接 Mac</span>
+              </button>
+            </div>
+            <div class="gesture-bar" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- Live FrameCodec & Sync Inspector -->
+        <div class="protocol-panel">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <div>
+              <h3 style="margin:0; font-size:15px; font-weight:600;">双端交互与二进制帧实时观测</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">演示统一帧协议（Magic <span class="mono">0x53 0x54 "ST"</span> · Big-Endian 7B 帧头）及 Mac ↔ Android 双向配置同步。</p>
+            </div>
+            <button class="btn btn-sm" id="clearLogBtn" type="button">清空日志</button>
+          </div>
+
+          <div class="protocol-log" id="protocolLog" aria-live="polite"></div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:12px;">
+            <div style="padding:10px 12px; border-radius:9px; background:var(--bg-secondary); border:1px solid var(--border-hairline);">
+              <div style="font-weight:600; margin-bottom:4px;">按住说话 / 上滑取消提示</div>
+              <div style="color:var(--text-secondary);">在左侧手机按住「按住 说话」并向上拖动，或点击「模拟上滑取消」，即可触发 <span class="mono">0x06 AUDIO_CANCEL</span> 并在上方 Mac 编辑器中全量撤回本次注入文字。</div>
+            </div>
+            <div style="padding:10px 12px; border-radius:9px; background:var(--bg-secondary); border:1px solid var(--border-hairline);">
+              <div style="font-weight:600; margin-bottom:4px;">通道与预设双向同步</div>
+              <div style="color:var(--text-secondary);">在手机「连接 Mac」切换 Wi-Fi / 蓝牙，或在 Mac 设置「Prompt 预设」新建预设，均通过 <span class="mono">0x20 SYNC_CONFIG</span> 即时联动。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const BUILTIN_DEFAULTS = [
+        {
+          id: "typo",
+          name: "仅查错字",
+          pill: "仅查错字",
+          builtIn: true,
+          prompt: "你是一个高精度中文语音校对助手。仅修正同音错别字、明显漏字与基础标点，严格保持原句语气、语序和口语表达，不要改写句式或增删信息。仅输出修正后的纯文本。"
+        },
+        {
+          id: "clean",
+          name: "去口语废话",
+          pill: "去废话",
+          builtIn: true,
+          prompt: "请去除口语中的语气词、重复卡顿与无意义垫词（如“嗯、那个、就是说、然后呢”），保留完整原意并输出通顺自然的单段文字，不添加多余解释。"
+        },
+        {
+          id: "bullets",
+          name: "总结为 1、2、3 点",
+          pill: "1·2·3要点",
+          builtIn: true,
+          prompt: "请将口述内容提炼为清晰有序的条目清单，使用 1. 2. 3. 编号分点列出核心结论与待办，每点简洁明确，避免空话。"
+        },
+        {
+          id: "formal",
+          name: "润色为书面语",
+          pill: "书面语",
+          builtIn: true,
+          prompt: "请将这段语音内容润色为得体、简洁、结构清晰的正式书面表达，适合发送工作邮件或文档记录，保留全部关键事实与数字。"
+        }
+      ];
+
+      const LANG_LABELS = {
+        zh_to_zh: "中文",
+        en_to_en: "英文",
+        zh_to_en: "中 → 英",
+        en_to_zh: "英 → 中"
+      };
+
+      const state = {
+        theme: "light",
+        channel: "wifi", // "wifi" | "bt" | "waiting"
+        rttMs: 2,
+        macName: "Maxwell 的 MacBook Pro",
+        phoneName: "Pixel 9 Pro",
+        timing: "live", // "live" | "end"
+        langMode: "zh_to_zh",
+        aiEnabled: false,
+        activePresetId: "typo",
+        hudState: 1,
+        talkMode: "hold", // "hold" | "tap"
+        androidPage: "voice",
+        androidConnTab: "wifi",
+        presets: BUILTIN_DEFAULTS.map(p => ({ ...p })),
+        selectedPresetId: "typo",
+        demoTimer: null,
+        isPlayingDemo: false,
+        isHoldingPtt: false,
+        isCancellingPtt: false,
+        tapRecording: false,
+        pttStartY: 0,
+        pttStreamTimer: null
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      // Toast helper
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+      }
+
+      // Protocol Logger
+      function appendLog(dir, msgType, detail) {
+        const log = $("protocolLog");
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        const line = document.createElement("div");
+        line.className = "log-line";
+        const dirClass = dir === "手机→Mac" ? "log-tx" : dir === "Mac→手机" ? "log-rx" : "log-sys";
+        line.innerHTML =
+          `<span style="color:var(--text-muted)">${ts}</span>` +
+          `<span class="log-dir ${dirClass}">[${dir}]</span>` +
+          `<span><strong>${msgType}</strong> ${escapeHtml(detail)}</span>`;
+        log.appendChild(line);
+        while (log.children.length > 40) {
+          log.removeChild(log.firstChild);
+        }
+        log.scrollTop = log.scrollHeight;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      // Theme Toggle
+      function applyTheme(theme) {
+        state.theme = theme;
+        document.documentElement.setAttribute("data-theme", theme);
+        const isDark = theme === "dark";
+        $("themeToggleLabel").textContent = isDark ? "浅色模式" : "深色模式";
+        $("themeIconSun").classList.toggle("hidden", !isDark);
+        $("themeIconMoon").classList.toggle("hidden", isDark);
+      }
+
+      $("themeToggleBtn").addEventListener("click", () => {
+        applyTheme(state.theme === "light" ? "dark" : "light");
+      });
+
+      // Global Sync Badge & Shared UI Refresh
+      function syncAllUI() {
+        const dot = $("globalSyncDot");
+        const badgeText = $("globalSyncText");
+        let chLabel = "等待连接";
+        if (state.channel === "wifi") chLabel = `Wi-Fi · ${state.rttMs}ms`;
+        if (state.channel === "bt") chLabel = `蓝牙 · ${state.rttMs}ms`;
+
+        dot.className = "dot " + (state.channel === "wifi" ? "dot-green" : state.channel === "bt" ? "dot-blue" : "dot-amber");
+        const aiText = state.aiEnabled ? `AI: ${getPresetById(state.activePresetId)?.pill || "开"}` : "AI 关";
+        badgeText.textContent = `${chLabel} · ${LANG_LABELS[state.langMode]} · ${aiText}`;
+
+        // MenuBar Connection Card
+        $("mbConnDot").className = "dot " + (state.channel === "wifi" ? "dot-green" : state.channel === "bt" ? "dot-blue" : "dot-amber");
+        $("mbConnChannel").textContent = chLabel;
+        $("mbStripRtt").textContent = state.channel === "waiting" ? "--" : `${state.rttMs}ms`;
+        $("mbConnDevice").textContent = state.channel === "waiting"
+          ? "未连接手机 · 等待手机端发起握手"
+          : `已连接手机：${state.phoneName}`;
+        const mbBadge = $("mbConnBadge");
+        mbBadge.className = "status-pill " + (state.channel === "wifi" ? "status-ok" : state.channel === "bt" ? "status-bt" : "status-warn");
+
+        // MenuBar & Settings AI Switch
+        $("mbAiToggle").checked = state.aiEnabled;
+        $("setAiSwitch").checked = state.aiEnabled;
+        $("mbPresetPills").classList.toggle("dimmed", !state.aiEnabled);
+
+        // Segmented Buttons (Timing & Language)
+        document.querySelectorAll("#mbTimingSeg .seg-btn").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.timing === state.timing);
+        });
+        document.querySelectorAll("#mbLangSeg .seg-btn, #andLangSeg .seg-btn").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.lang === state.langMode);
+        });
+
+        // HUD 1 chips
+        $("hud1LangChip").textContent = LANG_LABELS[state.langMode];
+        $("hud1Rtt").textContent = state.channel === "waiting" ? "等待连接" : `${state.channel === "wifi" ? "Wi-Fi" : "蓝牙"} · ${state.rttMs + 1}ms`;
+        $("hud1LiveState").textContent = state.timing === "live" ? "边说边直输中" : "松手后上屏模式";
+
+        // Android Topbar
+        const andPill = $("andConnPill");
+        $("andConnDot").className = "dot " + (state.channel === "wifi" ? "dot-green" : state.channel === "bt" ? "dot-blue" : "dot-amber");
+        $("andConnText").textContent = chLabel;
+        andPill.className = "m3-conn-pill " + (state.channel === "wifi" ? "status-ok" : state.channel === "bt" ? "status-bt" : "status-warn");
+        $("andMacName").textContent = state.channel === "waiting" ? "未连接 Mac" : state.macName;
+        $("andTimingTag").textContent = state.timing === "live" ? "实时直输" : "松手上屏";
+
+        renderPresetPills();
+      }
+
+      function getPresetById(id) {
+        return state.presets.find(p => p.id === id) || state.presets[0];
+      }
+
+      // Render MenuBar & Android Preset Pills
+      function renderPresetPills() {
+        const mbWrap = $("mbPresetPills");
+        const andWrap = $("andPresetChips");
+        mbWrap.innerHTML = "";
+        andWrap.innerHTML = "";
+
+        // Android AI Toggle Chip first
+        const aiChip = document.createElement("button");
+        aiChip.type = "button";
+        aiChip.className = "m3-chip" + (state.aiEnabled ? " selected" : "");
+        aiChip.textContent = state.aiEnabled ? "AI 开" : "AI 关";
+        aiChip.addEventListener("click", () => {
+          state.aiEnabled = !state.aiEnabled;
+          syncAllUI();
+          appendLog("手机→Mac", "0x20 SYNC_CONFIG", JSON.stringify({ aiEnabled: state.aiEnabled }));
+        });
+        andWrap.appendChild(aiChip);
+
+        state.presets.forEach(preset => {
+          // MenuBar pill
+          const mbBtn = document.createElement("button");
+          mbBtn.type = "button";
+          mbBtn.className = "preset-pill" + (state.activePresetId === preset.id ? " active" : "");
+          mbBtn.textContent = preset.pill || preset.name;
+          mbBtn.addEventListener("click", () => {
+            state.activePresetId = preset.id;
+            if (!state.aiEnabled) state.aiEnabled = true;
+            syncAllUI();
+            appendLog("Mac→手机", "0x20 SYNC_CONFIG", JSON.stringify({ aiEnabled: true, activePresetId: preset.id }));
+          });
+          mbWrap.appendChild(mbBtn);
+
+          // Android chip
+          const andBtn = document.createElement("button");
+          andBtn.type = "button";
+          andBtn.className = "m3-chip" + (state.aiEnabled && state.activePresetId === preset.id ? " selected" : "");
+          andBtn.textContent = preset.name;
+          andBtn.addEventListener("click", () => {
+            state.activePresetId = preset.id;
+            state.aiEnabled = true;
+            syncAllUI();
+            appendLog("手机→Mac", "0x20 SYNC_CONFIG", JSON.stringify({ aiEnabled: true, activePresetId: preset.id }));
+          });
+          andWrap.appendChild(andBtn);
+        });
+      }
+
+      // Module 1: Floating HUD & Live Typing Demo
+      function updateEditorText(injected, lcpNote) {
+        $("editorInjectedText").textContent = injected;
+        const count = Array.from(injected).length;
+        $("lcpTelemetry").textContent = lcpNote ||
+          `LiveTextDiffer · 会话已注入 ${count} 字 · 原有文字受保护 (退格上限=${count})`;
+      }
+
+      function stopLiveDemo() {
+        if (state.demoTimer) {
+          clearInterval(state.demoTimer);
+          state.demoTimer = null;
+        }
+        state.isPlayingDemo = false;
+        const btn = $("playLiveDemoBtn");
+        btn.innerHTML =
+          '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>' +
+          '<span>播放边说边打字演示</span>';
+      }
+
+      function setHudState(num, skipClearEditor) {
+        state.hudState = num;
+        document.querySelectorAll(".state-tab").forEach(btn => {
+          btn.classList.toggle("active", Number(btn.dataset.hudState) === num);
+        });
+        for (let i = 1; i <= 5; i++) {
+          $("hudView" + i).classList.toggle("hidden", i !== num);
+        }
+
+        if (!skipClearEditor) {
+          stopLiveDemo();
+          if (num === 1) {
+            updateEditorText("接口延迟已优化至三毫秒以内，支持边说边直输。");
+          } else if (num === 2) {
+            updateEditorText("We reduced the end-to-end latency under 3 ms today, and we'll ship a test build shortly.");
+          } else if (num === 3) {
+            updateEditorText("", "AI 后处理模式：说话时仅在悬浮框实时出字，完成后再安全落入编辑器");
+          } else if (num === 4) {
+            $("hud4Text").textContent = "已输入";
+            $("hud4Sub").textContent = "85ms · 定稿完成";
+            updateEditorText("接口延迟已优化至三毫秒以内，支持边说边直输。");
+          } else if (num === 5) {
+            updateEditorText("", "AI 异常兜底：已保留原文，等待用户一键上屏或重试");
+          }
+        }
+      }
+
+      document.querySelectorAll(".state-tab").forEach(btn => {
+        btn.addEventListener("click", () => setHudState(Number(btn.dataset.hudState)));
+      });
+
+      // Editor Switcher (Notes vs VS Code)
+      document.querySelectorAll(".editor-sw-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const type = btn.dataset.editorType;
+          $("simEditorWin").dataset.editor = type;
+          document.querySelectorAll(".editor-sw-btn").forEach(b => b.classList.toggle("active", b === btn));
+          if (type === "vscode") {
+            $("editorTitleText").textContent = "README.md — speaktotext (VS Code)";
+            $("editorExistingText").textContent = "// TODO: 记录语音输入联调结果\nconst notes = \"";
+          } else {
+            $("editorTitleText").textContent = "备忘录 — 语音联调记录";
+            $("editorExistingText").textContent = "会议纪要：\n1. 本周重点推进手机端到 Mac 的语音实时上屏，当前备注：";
+          }
+        });
+      });
+
+      // Live Typing & Homophone Self-Correction Animation
+      $("playLiveDemoBtn").addEventListener("click", () => {
+        if (state.isPlayingDemo) {
+          stopLiveDemo();
+          return;
+        }
+        const isBilingual = state.hudState === 2;
+        if (!isBilingual) {
+          setHudState(1, true);
+        }
+        state.isPlayingDemo = true;
+        $("playLiveDemoBtn").innerHTML =
+          '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>' +
+          '<span>停止演示</span>';
+
+        const zhFrames = [
+          { t: "正在", note: "首字响应 68ms · 实时直输" },
+          { t: "正在确认", note: "LCP 增量追加 +2 字" },
+          { t: "正在确认接口", note: "LCP 增量追加 +2 字" },
+          { t: "正在确认接口言辞", note: "识别引擎暂输出同音候选「言辞」" },
+          { t: "正在确认接口", note: "检测到末尾同音修正 → 仅发送 2 次 Backspace（不越界）" },
+          { t: "正在确认接口延迟", note: "LCP 差量补入「延迟」，末尾平滑自修正完成" },
+          { t: "正在确认接口延迟，目前", note: "LCP 增量追加 +3 字" },
+          { t: "正在确认接口延迟，目前 Wi-Fi", note: "中英混排扩展字素簇精确对齐" },
+          { t: "正在确认接口延迟，目前 Wi-Fi 通道非常稳定。", note: "AUDIO_END 收尾 52ms · 输入框已定稿" }
+        ];
+
+        const enFrames = [
+          { src: "我们今天", tgt: "Today we", note: "分句缓存未命中 · .lowLatency 翻译中" },
+          { src: "我们今天把延迟压到了", tgt: "Today we reduced the latency", note: "IncrementalTranslator 增量更新尾句" },
+          { src: "我们今天把延迟压到了三毫秒以内，", tgt: "Today we reduced the latency under 3 ms,", note: "首句已定稿锁定缓存，不重复翻译" },
+          { src: "我们今天把延迟压到了三毫秒以内，等下发一版测试包。", tgt: "Today we reduced the latency under 3 ms, and we'll ship a test build shortly.", note: "松手 .highFidelity 精修完成 · 118ms" }
+        ];
+
+        const frames = isBilingual ? enFrames : zhFrames;
+        let idx = 0;
+        updateEditorText("", "正在接收 20ms PCM 音频帧…");
+        appendLog("手机→Mac", "0x03 AUDIO_START", JSON.stringify({ speechMode: isBilingual ? "zh_to_en" : "zh_to_zh" }));
+
+        state.demoTimer = setInterval(() => {
+          const f = frames[idx];
+          if (isBilingual) {
+            $("hud2Source").textContent = f.src;
+            $("hud2Target").textContent = f.tgt;
+            updateEditorText(f.tgt, f.note);
+          } else {
+            updateEditorText(f.t, f.note);
+          }
+          idx++;
+          if (idx >= frames.length) {
+            stopLiveDemo();
+            appendLog("Mac→手机", "0x12 TEXT_FINAL", JSON.stringify({ injected: true, totalMs: isBilingual ? 118 : 68 }));
+          }
+        }, 580);
+      });
+
+      $("simulateCancelBtn").addEventListener("click", () => {
+        stopLiveDemo();
+        const prev = $("editorInjectedText").textContent;
+        const count = Array.from(prev).length;
+        updateEditorText("", `AUDIO_CANCEL · 已发送 ${count} 次退格全撤回本次注入文字，原有内容 100% 完好`);
+        appendLog("手机→Mac", "0x06 AUDIO_CANCEL", `Mac 发送 ${count} 次 Backspace 撤回会话字符`);
+        showToast("已模拟上滑取消：仅撤回本次语音输入");
+      });
+
+      // State 3 & 5 Interactive Buttons
+      function toggleHudRawBody() {
+        const body = $("hudRawBody");
+        const hidden = body.classList.toggle("hidden");
+        $("hudRawChevron").textContent = hidden ? "展开" : "收起";
+        $("hudRawToggleBtn").setAttribute("aria-expanded", String(!hidden));
+      }
+
+      $("hudRawToggleBtn").addEventListener("click", toggleHudRawBody);
+      $("hudRawToggleBtn").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggleHudRawBody();
+        }
+      });
+
+      $("hud3UseRawBtn").addEventListener("click", () => {
+        const raw = $("hudRawBody").textContent.trim();
+        setHudState(4, true);
+        $("hud4Text").textContent = "已直接上屏原文";
+        $("hud4Sub").textContent = "未等待 AI · 保护原文";
+        updateEditorText(raw, "用户点击「上屏原文」，已通过 CGEvent 写入");
+      });
+
+      $("hud3CancelBtn").addEventListener("click", () => {
+        setHudState(1, true);
+        updateEditorText("", "已取消本次 AI 后处理请求");
+        showToast("已取消 AI 后处理");
+      });
+
+      $("hud5InjectRawBtn").addEventListener("click", () => {
+        const raw = $("hud5RawText").textContent.trim();
+        setHudState(4, true);
+        $("hud4Text").textContent = "已兜底上屏原文";
+        $("hud4Sub").textContent = "原文零丢失";
+        updateEditorText(raw, "AI 异常兜底：已一键将保留的原文写入光标");
+      });
+
+      $("hud5RetryBtn").addEventListener("click", () => {
+        showToast("正在重试 AI 请求…");
+        setTimeout(() => setHudState(3), 380);
+      });
+
+      $("hud5CloseBtn").addEventListener("click", () => {
+        setHudState(1, true);
+        updateEditorText("", "已关闭异常提示");
+      });
+
+      // Module 2: MenuBar Controls
+      $("mbConnToggleBtn").addEventListener("click", () => {
+        const order = ["wifi", "bt", "waiting"];
+        const next = order[(order.indexOf(state.channel) + 1) % order.length];
+        state.channel = next;
+        state.rttMs = next === "wifi" ? 2 : next === "bt" ? 22 : 0;
+        syncAllUI();
+        appendLog("系统", "TRANSPORT", `切换模拟连接态为 ${next === "wifi" ? "Wi-Fi (2ms)" : next === "bt" ? "经典蓝牙 RFCOMM (22ms)" : "等待连接"}`);
+      });
+
+      document.querySelectorAll("#mbTimingSeg .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.timing = btn.dataset.timing;
+          syncAllUI();
+          appendLog("Mac→手机", "0x20 SYNC_CONFIG", JSON.stringify({ liveInject: state.timing === "live" }));
+        });
+      });
+
+      document.querySelectorAll("#mbLangSeg .seg-btn, #andLangSeg .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.langMode = btn.dataset.lang;
+          syncAllUI();
+          const dir = btn.closest("#andLangSeg") ? "手机→Mac" : "Mac→手机";
+          appendLog(dir, "0x20 SYNC_CONFIG", JSON.stringify({ speechMode: state.langMode }));
+        });
+      });
+
+      $("mbAiToggle").addEventListener("change", (e) => {
+        state.aiEnabled = e.target.checked;
+        syncAllUI();
+        appendLog("Mac→手机", "0x20 SYNC_CONFIG", JSON.stringify({ aiEnabled: state.aiEnabled }));
+      });
+
+      $("setAiSwitch").addEventListener("change", (e) => {
+        state.aiEnabled = e.target.checked;
+        syncAllUI();
+        appendLog("Mac→手机", "0x20 SYNC_CONFIG", JSON.stringify({ aiEnabled: state.aiEnabled }));
+      });
+
+      $("mbQrToggleBtn").addEventListener("click", () => {
+        const body = $("mbQrBody");
+        const hidden = body.classList.toggle("hidden");
+        $("mbQrChevron").textContent = hidden ? "展开" : "收起";
+        $("mbQrToggleBtn").setAttribute("aria-expanded", String(!hidden));
+      });
+
+      $("mbCopyIpBtn").addEventListener("click", () => {
+        showToast("已复制局域网地址：192.168.31.104:58420");
+      });
+
+      document.querySelectorAll("#mbHistoryList .history-item").forEach(item => {
+        item.addEventListener("click", () => {
+          const badge = item.querySelector(".history-badge");
+          badge.textContent = "已复制";
+          badge.classList.add("copied");
+          showToast("已复制历史文本到剪贴板");
+          setTimeout(() => {
+            badge.textContent = "复制";
+            badge.classList.remove("copied");
+          }, 1500);
+        });
+      });
+
+      $("mbOpenSettingsBtn").addEventListener("click", () => {
+        $("sec-settings").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+
+      $("mbQuitBtn").addEventListener("click", () => {
+        showToast("模拟操作：将优雅关闭服务并退出 SpeakToText");
+      });
+
+      // Module 3: Settings Tabs & Controls
+      function switchSettingsTab(tabKey) {
+        document.querySelectorAll(".settings-tab").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.settingsTab === tabKey);
+        });
+        $("tabConn").classList.toggle("hidden", tabKey !== "conn");
+        $("tabAi").classList.toggle("hidden", tabKey !== "ai");
+        $("tabPrompts").classList.toggle("hidden", tabKey !== "prompts");
+      }
+
+      document.querySelectorAll(".settings-tab").forEach(btn => {
+        btn.addEventListener("click", () => switchSettingsTab(btn.dataset.settingsTab));
+      });
+
+      document.querySelectorAll(".perm-action-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          showToast(`模拟打开 macOS 系统设置 → ${btn.dataset.perm}`);
+        });
+      });
+
+      $("transPackBtn").addEventListener("click", () => {
+        const badge = $("transPackStatus");
+        const btn = $("transPackBtn");
+        btn.disabled = true;
+        badge.className = "status-pill status-warn";
+        badge.textContent = "校验/下载中 64%";
+        setTimeout(() => {
+          badge.className = "status-pill status-ok";
+          badge.textContent = "已就绪";
+          btn.disabled = false;
+          showToast("中 ↔ 英 离线翻译包校验完成");
+        }, 700);
+      });
+
+      // AI Interface (Tab 2)
+      $("toggleApiKeyBtn").addEventListener("click", () => {
+        const input = $("aiApiKey");
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        $("toggleApiKeyBtn").textContent = show ? "隐藏" : "显示";
+      });
+
+      $("aiTemperature").addEventListener("input", (e) => {
+        $("aiTempVal").textContent = Number(e.target.value).toFixed(1);
+      });
+
+      function validateExtraJson() {
+        const raw = $("aiExtraJson").value.trim();
+        const statusEl = $("aiJsonStatus");
+        if (!raw) {
+          statusEl.className = "json-status json-valid";
+          statusEl.textContent = "✓ 为空（不附加额外 JSON 字段）";
+          return { valid: true, parsed: {} };
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            statusEl.className = "json-status json-invalid";
+            statusEl.textContent = "✕ 必须是 JSON 对象（例如 {\"enable_thinking\": false}）";
+            return { valid: false, error: "Root must be a JSON object" };
+          }
+          statusEl.className = "json-status json-valid";
+          statusEl.textContent = "✓ JSON 格式有效（将浅合并至请求体）";
+          return { valid: true, parsed };
+        } catch (err) {
+          statusEl.className = "json-status json-invalid";
+          statusEl.textContent = `✕ JSON 语法错误：${err.message}`;
+          return { valid: false, error: err.message };
+        }
+      }
+
+      $("aiExtraJson").addEventListener("input", validateExtraJson);
+
+      $("aiTestConnBtn").addEventListener("click", () => {
+        const url = $("aiBaseUrl").value.trim();
+        const model = $("aiModel").value.trim();
+        const jsonCheck = validateExtraJson();
+        const resBox = $("aiTestResult");
+        const btn = $("aiTestConnBtn");
+
+        if (!url || !model) {
+          resBox.classList.remove("hidden");
+          resBox.innerHTML = `<span style="color:var(--red-text); font-weight:600;">✕ 请先手动填写 Base URL 与 Model 名称</span>`;
+          return;
+        }
+        if ($("aiDisableThinking").checked && !jsonCheck.valid) {
+          resBox.classList.remove("hidden");
+          resBox.innerHTML = `<span style="color:var(--red-text); font-weight:600;">✕ 附加 JSON 参数格式无效，请修正后再测试</span>`;
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "测试连接中…";
+        resBox.classList.add("hidden");
+
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = "测试连接";
+          resBox.classList.remove("hidden");
+          const normUrl = url.replace(/\/+$/, "").endsWith("/chat/completions")
+            ? url.replace(/\/+$/, "")
+            : url.replace(/\/+$/, "") + "/chat/completions";
+          const thinkingText = $("aiDisableThinking").checked
+            ? `已浅合并 ${JSON.stringify(jsonCheck.parsed)}`
+            : "未启用关闭思考附加参数";
+          resBox.innerHTML =
+            `<div style="color:var(--green-text); font-weight:600;">✓ 连接成功 · HTTP 200 · 首字耗时 142ms</div>` +
+            `<div class="mono" style="margin-top:4px; color:var(--text-secondary);">POST ${escapeHtml(normUrl)} (${escapeHtml(model)}) · ${escapeHtml(thinkingText)}</div>` +
+            `<div style="margin-top:4px;">返回预览：「接口连通正常，当前模型已就绪。」</div>`;
+        }, 420);
+      });
+
+      // Prompt Presets Master-Detail (Tab 3)
+      function renderPresetMasterList() {
+        const listEl = $("presetMasterList");
+        listEl.innerHTML = "";
+
+        state.presets.forEach(p => {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "preset-list-item" + (p.id === state.selectedPresetId ? " active" : "");
+          item.innerHTML =
+            `<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name || "未命名预设")}</span>` +
+            `<span class="preset-kind-tag">${p.builtIn ? "内置" : "自定义"}</span>`;
+          item.addEventListener("click", () => {
+            state.selectedPresetId = p.id;
+            renderPromptEditor();
+          });
+          listEl.appendChild(item);
+        });
+      }
+
+      function renderPromptEditor() {
+        renderPresetMasterList();
+
+        const selected = state.presets.find(p => p.id === state.selectedPresetId) || state.presets[0];
+        if (!selected) return;
+
+        $("presetKindBadge").textContent = selected.builtIn ? "内置预设" : "自定义预设";
+        $("presetKindBadge").className = "status-pill " + (selected.builtIn ? "status-ok" : "status-bt");
+        $("resetPresetBtn").classList.toggle("hidden", !selected.builtIn);
+        $("deletePresetBtn").classList.toggle("hidden", selected.builtIn);
+
+        $("presetNameInput").value = selected.name;
+        $("presetPromptInput").value = selected.prompt;
+        $("presetCharCount").textContent = `${Array.from(selected.prompt).length} 字`;
+      }
+
+      $("presetNameInput").addEventListener("input", (e) => {
+        const selected = state.presets.find(p => p.id === state.selectedPresetId);
+        if (!selected) return;
+        selected.name = e.target.value;
+        if (!selected.builtIn) selected.pill = e.target.value || "自定义";
+        renderPresetMasterList();
+        renderPresetPills();
+      });
+
+      $("presetPromptInput").addEventListener("input", (e) => {
+        const selected = state.presets.find(p => p.id === state.selectedPresetId);
+        if (!selected) return;
+        selected.prompt = e.target.value;
+        $("presetCharCount").textContent = `${Array.from(selected.prompt).length} 字`;
+      });
+
+      $("addPresetBtn").addEventListener("click", () => {
+        const customNum = state.presets.filter(p => !p.builtIn).length + 1;
+        const newId = "custom_" + Date.now();
+        const newPreset = {
+          id: newId,
+          name: `自定义预设 ${customNum}`,
+          pill: `自定义${customNum}`,
+          builtIn: false,
+          prompt: "请按照以下要求整理用户语音转写内容："
+        };
+        state.presets.push(newPreset);
+        state.selectedPresetId = newId;
+        state.activePresetId = newId;
+        renderPromptEditor();
+        syncAllUI();
+        $("presetNameInput").focus();
+        appendLog("Mac→手机", "0x20 SYNC_CONFIG", `新增并同步自定义预设「${newPreset.name}」`);
+      });
+
+      $("resetPresetBtn").addEventListener("click", () => {
+        const selected = state.presets.find(p => p.id === state.selectedPresetId);
+        const def = BUILTIN_DEFAULTS.find(d => d.id === selected?.id);
+        if (selected && def) {
+          selected.name = def.name;
+          selected.pill = def.pill;
+          selected.prompt = def.prompt;
+          renderPromptEditor();
+          renderPresetPills();
+          showToast(`已恢复「${def.name}」默认内容`);
+        }
+      });
+
+      $("deletePresetBtn").addEventListener("click", () => {
+        const idx = state.presets.findIndex(p => p.id === state.selectedPresetId);
+        if (idx === -1 || state.presets[idx].builtIn) return;
+        const removed = state.presets.splice(idx, 1)[0];
+        state.selectedPresetId = state.presets[0].id;
+        if (state.activePresetId === removed.id) {
+          state.activePresetId = state.presets[0].id;
+        }
+        renderPromptEditor();
+        syncAllUI();
+        showToast(`已删除「${removed.name}」`);
+      });
+
+      // Module 4: Android Navigation & Interactions
+      function setAndroidPage(page) {
+        state.androidPage = page;
+        $("andPageVoice").classList.toggle("hidden", page !== "voice");
+        $("andPageConnect").classList.toggle("hidden", page !== "connect");
+        document.querySelectorAll(".m3-nav-item").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.andPage === page);
+        });
+      }
+
+      document.querySelectorAll(".m3-nav-item").forEach(btn => {
+        btn.addEventListener("click", () => setAndroidPage(btn.dataset.andPage));
+      });
+
+      $("andSwitchDeviceBtn").addEventListener("click", () => setAndroidPage("connect"));
+
+      document.querySelectorAll(".m3-tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const tab = btn.dataset.andConnTab;
+          state.androidConnTab = tab;
+          document.querySelectorAll(".m3-tab-btn").forEach(b => b.classList.toggle("active", b === btn));
+          $("andConnWifi").classList.toggle("hidden", tab !== "wifi");
+          $("andConnBt").classList.toggle("hidden", tab !== "bt");
+        });
+      });
+
+      // Selecting Mac on Android Connect Page
+      document.querySelectorAll(".m3-list-card").forEach(card => {
+        card.addEventListener("click", () => {
+          document.querySelectorAll(".m3-list-card").forEach(c => c.classList.remove("connected"));
+          card.classList.add("connected");
+          state.macName = card.dataset.macName;
+          state.channel = card.dataset.macChannel;
+          state.rttMs = Number(card.dataset.macRtt);
+          syncAllUI();
+          appendLog("手机→Mac", "0x01 AUTH", JSON.stringify({ device: state.phoneName, transport: state.channel }));
+          appendLog("Mac→手机", "0x02 AUTH_OK", JSON.stringify({ speechMode: state.langMode, liveInject: state.timing === "live" }));
+          showToast(`已通过 ${state.channel === "wifi" ? "Wi-Fi" : "经典蓝牙"} 连接 ${state.macName}`);
+          setTimeout(() => setAndroidPage("voice"), 300);
+        });
+      });
+
+      $("andManualIpToggle").addEventListener("click", () => {
+        $("andManualIpBox").classList.toggle("hidden");
+      });
+
+      $("andManualConnectBtn").addEventListener("click", () => {
+        const ip = $("andManualIpInput").value.trim() || "192.168.31.104";
+        const port = $("andManualPortInput").value.trim() || "58420";
+        state.channel = "wifi";
+        state.rttMs = 2;
+        state.macName = `Mac (${ip})`;
+        syncAllUI();
+        appendLog("手机→Mac", "0x01 AUTH", `手动连接 ${ip}:${port} (TCP_NODELAY=true)`);
+        showToast(`已连接 ${ip}:${port}`);
+        setAndroidPage("voice");
+      });
+
+      $("andScanQrBtn").addEventListener("click", () => {
+        showToast("已模拟扫描 Mac 菜单栏二维码并完成鉴权");
+        state.channel = "wifi";
+        state.rttMs = 2;
+        syncAllUI();
+        appendLog("手机→Mac", "0x01 AUTH", "扫码握手成功 · Token 校验通过");
+        setAndroidPage("voice");
+      });
+
+      $("copyAdbBtn").addEventListener("click", () => {
+        showToast("已复制：adb reverse tcp:58420 tcp:58420");
+      });
+
+      $("andOpenSysBtBtn").addEventListener("click", () => {
+        showToast("模拟跳转 Android 系统蓝牙设置");
+      });
+
+      $("andCopyEchoBtn").addEventListener("click", () => {
+        showToast("已复制实时回显文本");
+      });
+
+      // Android Hold-to-Talk + Swipe-up-to-Cancel + Tap-to-Talk
+      document.querySelectorAll("#andTalkModeSeg .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.talkMode = btn.dataset.talkMode;
+          document.querySelectorAll("#andTalkModeSeg .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+          resetPttVisual();
+          if (state.talkMode === "hold") {
+            $("andPttLabel").textContent = "按住 说话";
+            $("andCancelHint").textContent = "按住讲话 · 向上滑动可取消本次输入";
+          } else {
+            $("andPttLabel").textContent = "点按 开始连续说";
+            $("andCancelHint").textContent = "点按开始连续语音输入，再次点按结束";
+          }
+        });
+      });
+
+      function startAndroidRecording() {
+        clearInterval(state.pttStreamTimer);
+        const btn = $("andPttBtn");
+        btn.classList.add("recording");
+        btn.classList.remove("cancelling");
+        $("andEchoStatus").textContent = "采音传输中 · 20ms/帧";
+        $("andPttLabel").textContent = state.talkMode === "hold" ? "松手 完成 · 上滑取消" : "再次点按 结束输入";
+
+        const chunks = [
+          "正在测试",
+          "正在测试手机端",
+          "正在测试手机端边说边进",
+          "正在测试手机端边说边进 Mac 输入框。"
+        ];
+        let step = 0;
+        $("andEchoText").textContent = "正在监听麦克风…";
+        updateEditorText("", "正在接收 Android PCM 帧…");
+        appendLog("手机→Mac", "0x03 AUDIO_START", JSON.stringify({ sampleRate: 16000, frameMs: 20 }));
+
+        state.pttStreamTimer = setInterval(() => {
+          if (step < chunks.length) {
+            const text = chunks[step];
+            $("andEchoText").textContent = text;
+            if (state.timing === "live" && !state.aiEnabled) {
+              updateEditorText(text, `LCP 实时上屏 · 帧延迟 ${state.rttMs || 2}ms`);
+            }
+            appendLog("Mac→手机", "0x10 TEXT_PARTIAL", JSON.stringify({ volatile: text, latencyMs: (state.rttMs || 2) + 38 }));
+            step++;
+          }
+        }, 420);
+      }
+
+      function finishAndroidRecording(cancelled) {
+        clearInterval(state.pttStreamTimer);
+        state.isHoldingPtt = false;
+        state.isCancellingPtt = false;
+        state.tapRecording = false;
+        resetPttVisual();
+
+        if (cancelled) {
+          $("andEchoStatus").textContent = "已上滑取消 · Mac 端已退格撤回";
+          $("andEchoText").textContent = "本次语音已取消，Mac 编辑器内原有内容未受任何影响。";
+          updateEditorText("", "AUDIO_CANCEL · 已安全撤回本次注入文字");
+          appendLog("手机→Mac", "0x06 AUDIO_CANCEL", "丢弃音频并全量撤回本次注入文字");
+          showToast("已上滑取消，Mac 端已撤回本次输入");
+        } else {
+          $("andEchoStatus").textContent = "已完成上屏";
+          appendLog("手机→Mac", "0x05 AUDIO_END", "冲刷尾音节并定稿");
+          appendLog("Mac→手机", "0x12 TEXT_FINAL", JSON.stringify({ injected: true, totalMs: 74 }));
+        }
+      }
+
+      function resetPttVisual() {
+        const btn = $("andPttBtn");
+        btn.classList.remove("recording", "cancelling");
+        $("andCancelHint").classList.remove("active-cancel");
+        $("andCancelHint").textContent = state.talkMode === "hold"
+          ? "按住讲话 · 向上滑动可取消本次输入"
+          : "点按开始连续语音输入，再次点按结束";
+        $("andPttLabel").textContent = state.talkMode === "hold" ? "按住 说话" : "点按 开始连续说";
+      }
+
+      const pttBtn = $("andPttBtn");
+      pttBtn.addEventListener("pointerdown", (e) => {
+        if (state.talkMode === "tap") {
+          if (!state.tapRecording) {
+            state.tapRecording = true;
+            startAndroidRecording();
+          } else {
+            finishAndroidRecording(false);
+          }
+          return;
+        }
+        state.isHoldingPtt = true;
+        state.isCancellingPtt = false;
+        state.pttStartY = e.clientY;
+        pttBtn.setPointerCapture(e.pointerId);
+        startAndroidRecording();
+      });
+
+      pttBtn.addEventListener("pointermove", (e) => {
+        if (!state.isHoldingPtt || state.talkMode !== "hold") return;
+        const dy = state.pttStartY - e.clientY;
+        const shouldCancel = dy > 36;
+        if (shouldCancel !== state.isCancellingPtt) {
+          state.isCancellingPtt = shouldCancel;
+          pttBtn.classList.toggle("cancelling", shouldCancel);
+          $("andCancelHint").classList.toggle("active-cancel", shouldCancel);
+          $("andCancelHint").textContent = shouldCancel
+            ? "松手即取消本次输入（Mac 将退格撤回）"
+            : "按住讲话 · 向上滑动可取消本次输入";
+          $("andPttLabel").textContent = shouldCancel ? "松开手指 · 取消输入" : "松手 完成 · 上滑取消";
+        }
+      });
+
+      pttBtn.addEventListener("pointerup", () => {
+        if (!state.isHoldingPtt || state.talkMode !== "hold") return;
+        finishAndroidRecording(state.isCancellingPtt);
+      });
+
+      pttBtn.addEventListener("pointercancel", () => {
+        if (state.isHoldingPtt) finishAndroidRecording(true);
+      });
+
+      $("andSimSwipeCancelBtn").addEventListener("click", () => {
+        const btn = $("andPttBtn");
+        btn.classList.add("cancelling");
+        $("andCancelHint").classList.add("active-cancel");
+        $("andCancelHint").textContent = "模拟上滑取消态：松手将发送 AUDIO_CANCEL";
+        $("andPttLabel").textContent = "松开手指 · 取消输入";
+        setTimeout(() => finishAndroidRecording(true), 650);
+      });
+
+      $("clearLogBtn").addEventListener("click", () => {
+        $("protocolLog").innerHTML = "";
+        appendLog("系统", "READY", "日志已清空，等待新交互事件");
+      });
+
+      // Initialize
+      renderPromptEditor();
+      syncAllUI();
+      setHudState(1);
+      appendLog("手机→Mac", "0x01 AUTH", JSON.stringify({ device: state.phoneName, transport: "wifi" }));
+      appendLog("Mac→手机", "0x02 AUTH_OK", JSON.stringify({ speechMode: "zh_to_zh", liveInject: true, aiEnabled: false }));
+    })();
+  </script>
+</body>
+</html>
