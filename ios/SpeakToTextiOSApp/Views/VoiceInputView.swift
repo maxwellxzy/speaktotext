@@ -38,6 +38,11 @@ public struct VoiceInputView: View {
             get: { viewModel.errorBanner != nil },
             set: { if !$0 { viewModel.errorBanner = nil } }
         )) {
+            Button("反馈此问题") {
+                let err = viewModel.errorBanner
+                viewModel.errorBanner = nil
+                viewModel.presentFeedback(category: .bug, prefillError: err, afterAlertDismiss: true)
+            }
             Button("知道了", role: .cancel) {
                 viewModel.errorBanner = nil
             }
@@ -72,6 +77,18 @@ public struct VoiceInputView: View {
                     .clipShape(Circle())
             }
             .accessibilityLabel("屏幕常亮开关")
+
+            Button {
+                viewModel.presentFeedback(category: .feature)
+            } label: {
+                Image(systemName: "exclamationmark.bubble")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color(.secondarySystemFill))
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("意见反馈")
 
             Button("切设备") {
                 viewModel.selectedTab = .connect
@@ -570,7 +587,48 @@ private struct InstantPTTTouchOverlay: UIViewRepresentable {
         private var activeTouch: UITouch?
         private var startY: CGFloat = 0
 
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            registerLifecycleObservers()
+        }
+
+        required init?(coder: NSCoder) {
+            super.init(coder: coder)
+            registerLifecycleObservers()
+        }
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            if newWindow == nil {
+                activeTouch = nil
+            }
+        }
+
+        private func registerLifecycleObservers() {
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(clearActiveTouch),
+                name: UIApplication.willResignActiveNotification,
+                object: nil
+            )
+            center.addObserver(
+                self,
+                selector: #selector(clearActiveTouch),
+                name: UIApplication.didEnterBackgroundNotification,
+                object: nil
+            )
+        }
+
+        @objc private func clearActiveTouch() {
+            activeTouch = nil
+        }
+
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let stale = activeTouch,
+               (stale.phase != .began && stale.phase != .moved && stale.phase != .stationary) || stale.window == nil {
+                activeTouch = nil
+            }
             guard activeTouch == nil, let touch = touches.first else { return }
             activeTouch = touch
             startY = touch.location(in: self).y
@@ -584,15 +642,19 @@ private struct InstantPTTTouchOverlay: UIViewRepresentable {
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let activeTouch, touches.contains(activeTouch) else { return }
-            self.activeTouch = nil
-            onPressUp?()
+            guard let existing = activeTouch else { return }
+            if touches.contains(existing) || existing.phase == .ended || existing.phase == .cancelled {
+                self.activeTouch = nil
+                onPressUp?()
+            }
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let activeTouch, touches.contains(activeTouch) else { return }
-            self.activeTouch = nil
-            onPressUp?()
+            guard let existing = activeTouch else { return }
+            if touches.contains(existing) || existing.phase == .ended || existing.phase == .cancelled {
+                self.activeTouch = nil
+                onPressUp?()
+            }
         }
     }
 }

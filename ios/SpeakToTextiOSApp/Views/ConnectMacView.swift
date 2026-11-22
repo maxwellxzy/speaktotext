@@ -60,16 +60,25 @@ public struct ConnectMacView: View {
     // MARK: - Top Bar
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text("连接 Mac")
                 .font(.headline.weight(.semibold))
             Spacer()
             Text("Wi-Fi · AWDL 直连")
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
+            Button("反馈") {
+                viewModel.presentFeedback(category: .feature)
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(.secondarySystemFill))
+            .foregroundStyle(.primary)
+            .clipShape(Capsule())
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .background(Color(.systemBackground))
     }
 
@@ -135,13 +144,28 @@ public struct ConnectMacView: View {
     }
 
     private func errorCard(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack {
+                Spacer()
+                Button("反馈此问题") {
+                    viewModel.presentFeedback(category: .bug, prefillError: message)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.red.opacity(0.14))
                 .foregroundStyle(.red)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipShape(Capsule())
+            }
         }
         .padding(12)
         .background(Color.red.opacity(0.10))

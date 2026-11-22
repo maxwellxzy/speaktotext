@@ -72,6 +72,7 @@ interface TransportClient {
     suspend fun connect(target: ConnectionTarget, token: String): Result<Unit>
     suspend fun reconnect(): Result<Unit>
     fun sendFrame(type: MsgType, payload: ByteArray = ByteArray(0)): Boolean
+    fun probeForegroundHealth(onZombieTimeout: () -> Unit = {})
     fun disconnect(reason: String? = null)
 }
 
@@ -109,6 +110,7 @@ class UnifiedTransportClient(
     private var readerJob: Job? = null
     private var writerJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var zombieProbeJob: Job? = null
 
     private val lastPingSentNanos = AtomicReference<Long?>(null)
     private var lastTarget: ConnectionTarget? = null
@@ -217,6 +219,25 @@ class UnifiedTransportClient(
         return ch.trySend(encoded).isSuccess
     }
 
+    override fun probeForegroundHealth(onZombieTimeout: () -> Unit) {
+        if (_connectionState.value !is ConnectionState.Connected) return
+        val probeTs = System.nanoTime()
+        lastPingSentNanos.set(probeTs)
+        if (!sendFrame(MsgType.HEARTBEAT, FrameCodec.encodeHeartbeatPayload(probeTs))) {
+            disconnectInternal(reason = ZOMBIE_TIMEOUT_REASON, updateToConnecting = null)
+            onZombieTimeout()
+            return
+        }
+        zombieProbeJob?.cancel()
+        zombieProbeJob = scope.launch {
+            delay(ZOMBIE_WATCHDOG_MS)
+            if (_connectionState.value is ConnectionState.Connected && lastPingSentNanos.get() == probeTs) {
+                disconnectInternal(reason = ZOMBIE_TIMEOUT_REASON, updateToConnecting = null)
+                onZombieTimeout()
+            }
+        }
+    }
+
     override fun disconnect(reason: String?) {
         disconnectInternal(reason = reason, updateToConnecting = null)
     }
@@ -273,6 +294,8 @@ class UnifiedTransportClient(
     }
 
     private fun handleDecodedFrame(frame: Frame) {
+        zombieProbeJob?.cancel()
+        zombieProbeJob = null
         if (frame.type == MsgType.HEARTBEAT) {
             val ts = FrameCodec.decodeHeartbeatPayload(frame.payload)
             val pending = lastPingSentNanos.get()
@@ -309,6 +332,8 @@ class UnifiedTransportClient(
     }
 
     private fun disconnectInternal(reason: String?, updateToConnecting: ConnectionTarget?) {
+        zombieProbeJob?.cancel()
+        zombieProbeJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
         readerJob?.cancel()
@@ -338,5 +363,7 @@ class UnifiedTransportClient(
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 5_000L
         const val HANDSHAKE_TIMEOUT_MS = 5_000L
+        const val ZOMBIE_WATCHDOG_MS = 2_000L
+        const val ZOMBIE_TIMEOUT_REASON = "后台切回连接超时，请重连"
     }
 }

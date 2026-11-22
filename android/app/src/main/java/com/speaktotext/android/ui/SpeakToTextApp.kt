@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.speaktotext.android.feedback.FeedbackCategory
 import com.speaktotext.android.util.PermissionHelper
 
 @Composable
@@ -87,6 +88,7 @@ fun SpeakToTextApp(viewModel: MainViewModel) {
                 Lifecycle.Event.ON_RESUME -> {
                     hasMicPermission = PermissionHelper.hasRecordAudioPermission(context)
                     viewModel.refreshBluetoothState(context)
+                    viewModel.onAppLifecycleChanged(active = true)
                     if (currentState.currentPage == AppPage.CONNECT &&
                         currentState.connectChannelTab == ConnectChannelTab.WIFI
                     ) {
@@ -95,6 +97,7 @@ fun SpeakToTextApp(viewModel: MainViewModel) {
                 }
 
                 Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.onAppLifecycleChanged(active = false)
                     viewModel.stopNsdDiscovery()
                 }
 
@@ -147,6 +150,9 @@ fun SpeakToTextApp(viewModel: MainViewModel) {
                 onSetCancelling = { viewModel.setCancelling(it) },
                 onFinishRecording = { viewModel.finishRecording(it) },
                 onCopyText = { viewModel.showSnackbar(it) },
+                onOpenFeedback = { viewModel.openFeedback(FeedbackCategory.FEATURE) },
+                onOpenBugFeedback = { err -> viewModel.openFeedback(FeedbackCategory.BUG, err) },
+                onBlockedPtt = { tag -> viewModel.recordBlockedPtt(tag) },
                 modifier = Modifier.padding(innerPadding)
             )
 
@@ -166,7 +172,18 @@ fun SpeakToTextApp(viewModel: MainViewModel) {
                 onConnectBluetooth = { viewModel.connectBluetooth(it) },
                 onDisconnect = { viewModel.disconnect() },
                 onShowMessage = { viewModel.showSnackbar(it) },
+                onOpenFeedback = { viewModel.openFeedback(FeedbackCategory.FEATURE) },
+                onOpenBugFeedback = { err -> viewModel.openFeedback(FeedbackCategory.BUG, err) },
                 modifier = Modifier.padding(innerPadding)
+            )
+        }
+
+        if (state.showFeedbackSheet) {
+            FeedbackSheet(
+                initialCategory = state.feedbackInitialCategory,
+                diagnostics = viewModel.buildDiagnostics(),
+                onDismiss = { viewModel.closeFeedback() },
+                onShowMessage = { viewModel.showSnackbar(it) }
             )
         }
     }

@@ -46,6 +46,7 @@ public enum PeerClientEvent: Sendable {
     case textFinal(TextFinalPayload)
     case syncConfig(SyncConfigPayload)
     case serverError(ErrorPayload)
+    case lifecycleEvent(String)
 }
 
 /// Low-latency TCP client built on `Network.framework` (`NWConnection`).
@@ -76,6 +77,7 @@ public final class PeerTCPClient {
     private var connection: NWConnection?
     private var connectionGeneration: UInt64 = 0
     private var heartbeatTask: Task<Void, Never>?
+    private var livenessWatchdogTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var currentToken: String = ""
     private var shouldAutoReconnect: Bool = false
@@ -101,6 +103,26 @@ public final class PeerTCPClient {
         reconnectTask = nil
         teardownActiveConnection()
         connectionState = .disconnected(reason: reason)
+        onEvent?(.lifecycleEvent("tcp=disconnected(manual)"))
+    }
+
+    /// Probes an existing connection on foreground resume (2.0s liveness watchdog) or immediately reconnects
+    /// without waiting for a long TCP keepalive / backoff timer.
+    public func handleAppDidBecomeActive() {
+        if connectionState.isConnected {
+            onEvent?(.lifecycleEvent("tcp=fg_probe"))
+            sendPing()
+            startLivenessWatchdog(forGeneration: connectionGeneration)
+            return
+        }
+
+        if shouldAutoReconnect, let target = currentTarget {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectAttempt = 0
+            onEvent?(.lifecycleEvent("tcp=fg_reconnect"))
+            openConnection(to: target)
+        }
     }
 
     nonisolated public func sendFrame(type: MsgType, payload: Data = Data()) {
@@ -176,6 +198,7 @@ public final class PeerTCPClient {
         self.activeRTTMs = nil
         self.activeChannelLabel = "Wi-Fi"
         self.connectionState = .connecting(targetName: target.displayName)
+        onEvent?(.lifecycleEvent("tcp=connecting"))
 
         conn.pathUpdateHandler = { [weak self] path in
             let usesWifi = path.usesInterfaceType(.wifi)
@@ -220,6 +243,8 @@ public final class PeerTCPClient {
         connectionGeneration &+= 1
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        livenessWatchdogTask?.cancel()
+        livenessWatchdogTask = nil
         connection?.stateUpdateHandler = nil
         connection?.pathUpdateHandler = nil
         connection?.cancel()
@@ -293,6 +318,8 @@ public final class PeerTCPClient {
     }
 
     private func handleDecodedFrame(_ frame: ProtocolFrame) {
+        livenessWatchdogTask?.cancel()
+        livenessWatchdogTask = nil
         let decoder = JSONDecoder()
 
         switch frame.type {
@@ -300,6 +327,7 @@ public final class PeerTCPClient {
             guard let payload = try? decoder.decode(AuthOKPayload.self, from: frame.payload) else { return }
             let targetName = currentTarget?.displayName ?? "Mac"
             connectionState = .connected(targetName: targetName, channelLabel: activeChannelLabel, rttMs: activeRTTMs)
+            onEvent?(.lifecycleEvent("tcp=connected(\(activeChannelLabel))"))
             startHeartbeatMonitor()
             onEvent?(.authOK(payload))
 
@@ -375,6 +403,8 @@ public final class PeerTCPClient {
         }
 
         if let sentNs = matchedSentNs {
+            livenessWatchdogTask?.cancel()
+            livenessWatchdogTask = nil
             let now = DispatchTime.now().uptimeNanoseconds
             let rtt = FrameCodec.computeHeartbeatRTTMs(sentNanoseconds: sentNs, nowNanoseconds: now)
             activeRTTMs = rtt
@@ -388,21 +418,43 @@ public final class PeerTCPClient {
         sendFrame(type: .heartbeat, payload: payload)
     }
 
+    private func startLivenessWatchdog(forGeneration gen: UInt64) {
+        livenessWatchdogTask?.cancel()
+        livenessWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled,
+                  let self,
+                  self.connectionGeneration == gen,
+                  self.connectionState.isConnected else {
+                return
+            }
+            self.onEvent?(.lifecycleEvent("tcp=zombie_timeout"))
+            self.handleTransportDrop(reason: "后台切回连接超时，正在重连…", immediateFirstReconnect: true)
+        }
+    }
+
     // MARK: - Auto Reconnect
 
-    private func handleTransportDrop(reason: String) {
+    private func handleTransportDrop(reason: String, immediateFirstReconnect: Bool = false) {
         teardownActiveConnection()
         connectionState = .disconnected(reason: reason)
+        onEvent?(.lifecycleEvent("tcp=dropped"))
 
         guard shouldAutoReconnect, let target = currentTarget else {
             return
         }
 
         reconnectAttempt += 1
-        let delaySeconds = min(8, 1 << min(reconnectAttempt - 1, 3))
+        let delayNs: UInt64
+        if immediateFirstReconnect && reconnectAttempt == 1 {
+            delayNs = 300_000_000
+        } else {
+            let delaySeconds = min(8, 1 << min(reconnectAttempt - 1, 3))
+            delayNs = UInt64(delaySeconds) * 1_000_000_000
+        }
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, let self, self.shouldAutoReconnect else { return }
             self.openConnection(to: target)
         }

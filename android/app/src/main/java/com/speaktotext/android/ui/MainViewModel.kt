@@ -2,9 +2,13 @@ package com.speaktotext.android.ui
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.speaktotext.android.audio.LowLatencyAudioRecorder
+import com.speaktotext.android.feedback.FeedbackCategory
+import com.speaktotext.android.feedback.FeedbackDiagnostics
+import com.speaktotext.android.feedback.SanitizedEventLog
 import com.speaktotext.android.protocol.MsgType
 import com.speaktotext.android.protocol.NoiseMode
 import com.speaktotext.android.protocol.PresetItem
@@ -86,7 +90,10 @@ data class MainUiState(
     val manualPort: String = WiFiTcpConnector.DEFAULT_PORT.toString(),
     val authToken: String = "",
     val recentWifi: RecentWifiConnection? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val lastErrorMessage: String? = null,
+    val showFeedbackSheet: Boolean = false,
+    val feedbackInitialCategory: FeedbackCategory = FeedbackCategory.FEATURE
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,6 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
     private val nsdManager = NsdDiscoveryManager(application)
     private val audioRecorder = LowLatencyAudioRecorder()
+    private val eventLog = SanitizedEventLog()
     private val transportClient = UnifiedTransportClient(
         wifiConnector = { target -> WiFiTcpConnector.open(target) },
         bluetoothConnector = { target -> BluetoothRfcommConnector.open(application, target) }
@@ -121,15 +129,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeTransport() {
         viewModelScope.launch {
+            var prevState: ConnectionState = ConnectionState.Disconnected()
             transportClient.connectionState.collect { state ->
-                _uiState.update {
-                    it.copy(
+                if (state != prevState) {
+                    when (state) {
+                        is ConnectionState.Connecting -> {
+                            eventLog.record("tcp=connecting(${state.target.transport.displayName})")
+                        }
+                        is ConnectionState.Connected -> {
+                            if (prevState !is ConnectionState.Connected) {
+                                eventLog.record("tcp=connected(${state.target.transport.displayName})")
+                            }
+                        }
+                        is ConnectionState.Disconnected -> {
+                            if (prevState !is ConnectionState.Disconnected) {
+                                val tag = classifyDisconnectTag(state.reason)
+                                if (tag != "zombie_timeout") {
+                                    eventLog.record("tcp=dropped($tag)")
+                                }
+                            }
+                        }
+                    }
+                    prevState = state
+                }
+                _uiState.update { prev ->
+                    val disconnectedReason = (state as? ConnectionState.Disconnected)?.reason
+                        ?.takeIf { it.isNotBlank() && it != MANUAL_DISCONNECT_REASON }
+                    prev.copy(
                         connectionState = state,
-                        rttMs = (state as? ConnectionState.Connected)?.rttMs
+                        rttMs = (state as? ConnectionState.Connected)?.rttMs,
+                        lastErrorMessage = disconnectedReason ?: prev.lastErrorMessage
                     )
                 }
                 if (state !is ConnectionState.Connected && audioRecorder.isRecording) {
                     audioRecorder.stop()
+                    eventLog.record("audio=stop(disconnected)")
                     _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE) }
                 }
             }
@@ -216,6 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     MsgType.ERROR -> {
                         val err = ProtocolMessages.decodeError(frame.payload) ?: return@collect
+                        val errText = "${err.code}: ${err.message}"
                         _uiState.update {
                             it.copy(
                                 recordingPhase = if (it.recordingPhase == RecordingPhase.AI_PROCESSING) {
@@ -223,7 +258,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 } else {
                                     it.recordingPhase
                                 },
-                                errorMessage = "${err.code}: ${err.message}",
+                                errorMessage = errText,
+                                lastErrorMessage = errText,
                                 snackbarMessage = err.message
                             )
                         }
@@ -248,7 +284,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             nsdManager.errorMessage.collect { err ->
-                _uiState.update { it.copy(nsdError = err) }
+                _uiState.update {
+                    it.copy(
+                        nsdError = err,
+                        lastErrorMessage = err ?: it.lastErrorMessage
+                    )
+                }
             }
         }
     }
@@ -355,7 +396,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
-                showSnackbar(err.message ?: "Wi-Fi 连接失败")
+                val msg = err.message ?: "Wi-Fi 连接失败"
+                _uiState.update { it.copy(lastErrorMessage = msg, snackbarMessage = msg) }
             }
         }
     }
@@ -387,7 +429,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
-                showSnackbar(err.message ?: "蓝牙连接失败")
+                val msg = err.message ?: "蓝牙连接失败"
+                _uiState.update { it.copy(lastErrorMessage = msg, snackbarMessage = msg) }
             }
         }
     }
@@ -412,15 +455,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (audioRecorder.isRecording) {
             finishRecording(cancelled = true)
         }
-        transportClient.disconnect("已手动断开连接")
+        transportClient.disconnect(MANUAL_DISCONNECT_REASON)
     }
 
     fun selectSpeechMode(mode: SpeechMode) {
+        eventLog.record("mode=speech(${mode.wireValue})")
         _uiState.update { it.copy(speechMode = mode) }
         sendSyncConfig()
     }
 
     fun selectNoiseMode(mode: NoiseMode) {
+        eventLog.record("mode=noise(${mode.wireValue})")
         _uiState.update { it.copy(noiseMode = mode) }
         sendSyncConfig()
     }
@@ -450,12 +495,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRecording(context: Context): Boolean {
         if (_uiState.value.connectionState !is ConnectionState.Connected) {
+            eventLog.record("ptt=blocked(not_connected)")
             showSnackbar("请先连接 Mac 后再开始语音输入")
             return false
         }
         if (audioRecorder.isRecording) {
+            eventLog.record("ptt=blocked(already_recording)")
             return true
         }
+        eventLog.record("ptt=down")
 
         val state = _uiState.value
         _uiState.update {
@@ -488,19 +536,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 transportClient.sendFrame(MsgType.AUDIO_PCM, pcm640)
             },
             onError = { errMsg ->
+                eventLog.record("audio=err(${classifyAudioErrorTag(errMsg)})")
                 transportClient.sendFrame(MsgType.AUDIO_CANCEL)
                 _uiState.update {
                     it.copy(
                         recordingPhase = RecordingPhase.ERROR,
                         errorMessage = errMsg,
+                        lastErrorMessage = errMsg,
                         snackbarMessage = errMsg
                     )
                 }
             }
         )
         if (!started) {
+            eventLog.record("audio=err(start_failed)")
             transportClient.sendFrame(MsgType.AUDIO_CANCEL)
             _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE) }
+        } else {
+            eventLog.record("audio=start")
         }
         return started
     }
@@ -521,7 +574,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioRecorder.stop()
         if (!wasRecording) return
 
+        eventLog.record("audio=stop")
         if (cancelled) {
+            eventLog.record("ptt=cancel")
             transportClient.sendFrame(MsgType.AUDIO_CANCEL)
             _uiState.update {
                 it.copy(
@@ -534,6 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         } else {
+            eventLog.record("ptt=up")
             transportClient.sendFrame(MsgType.AUDIO_END)
             _uiState.update {
                 it.copy(
@@ -553,6 +609,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun onAppLifecycleChanged(active: Boolean) {
+        eventLog.record(if (active) "scene=active" else "scene=background")
+        if (active) {
+            transportClient.probeForegroundHealth {
+                eventLog.record("tcp=zombie_timeout")
+                viewModelScope.launch {
+                    transportClient.reconnect()
+                }
+            }
+        }
+    }
+
+    fun recordBlockedPtt(reasonTag: String) {
+        eventLog.record("ptt=blocked($reasonTag)")
+    }
+
+    fun openFeedback(
+        category: FeedbackCategory = FeedbackCategory.FEATURE,
+        errorDetail: String? = null
+    ) {
+        _uiState.update {
+            it.copy(
+                showFeedbackSheet = true,
+                feedbackInitialCategory = category,
+                lastErrorMessage = errorDetail?.takeIf { msg -> msg.isNotBlank() } ?: it.lastErrorMessage
+            )
+        }
+    }
+
+    fun closeFeedback() {
+        _uiState.update { it.copy(showFeedbackSheet = false) }
+    }
+
+    fun buildDiagnostics(): FeedbackDiagnostics {
+        val s = _uiState.value
+        val app = getApplication<Application>()
+        val appVersion = runCatching {
+            @Suppress("DEPRECATION")
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "1.0.0"
+        }.getOrDefault("1.0.0")
+
+        val connSummary = when (val conn = s.connectionState) {
+            is ConnectionState.Connected -> {
+                val rtt = s.rttMs?.let { "${it}ms" } ?: "--"
+                "${conn.target.transport.displayName} 已连接 (RTT: $rtt)"
+            }
+            is ConnectionState.Connecting -> "${conn.target.transport.displayName} 连接中"
+            is ConnectionState.Disconnected -> "未连接"
+        }
+
+        val osVer = "Android ${Build.VERSION.RELEASE ?: "?"} (API ${Build.VERSION.SDK_INT})"
+        val model = listOfNotNull(
+            Build.MANUFACTURER?.trim()?.takeIf { it.isNotEmpty() },
+            Build.MODEL?.trim()?.takeIf { it.isNotEmpty() }
+        ).joinToString(" ").ifEmpty { "Android" }
+
+        return FeedbackDiagnostics(
+            appVersion = appVersion,
+            platform = "Android",
+            osVersion = osVer,
+            deviceModel = model,
+            connectionStatus = connSummary,
+            recognitionMode = "20ms 音频推流",
+            speechMode = s.speechMode.label,
+            noiseMode = s.noiseMode.label,
+            liveInject = s.liveInject,
+            aiEnabled = s.aiEnabled,
+            lastError = s.lastErrorMessage,
+            recentEvents = eventLog.snapshot()
+        )
+    }
+
+    private fun classifyDisconnectTag(reason: String?): String {
+        if (reason == null) return "closed"
+        return when {
+            reason == MANUAL_DISCONNECT_REASON -> "manual"
+            reason == UnifiedTransportClient.ZOMBIE_TIMEOUT_REASON -> "zombie_timeout"
+            reason.contains("超时") || reason.contains("timeout", ignoreCase = true) -> "timeout"
+            reason.contains("拒绝") || reason.contains("鉴权") -> "auth_rejected"
+            reason.contains("蓝牙") -> "bt_err"
+            else -> "io_error"
+        }
+    }
+
+    private fun classifyAudioErrorTag(errMsg: String): String {
+        return when {
+            errMsg.contains("权限") -> "no_perm"
+            errMsg.contains("占用") || errMsg.contains("初始化") -> "init_failed"
+            else -> "read_err"
+        }
+    }
+
+    companion object {
+        const val MANUAL_DISCONNECT_REASON = "已手动断开连接"
     }
 
     private fun sendSyncConfig() {

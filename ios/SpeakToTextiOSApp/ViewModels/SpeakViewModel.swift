@@ -44,7 +44,13 @@ public final class SpeakViewModel: ObservableObject {
     @Published public var manualPort: String = "\(ProtocolConstants.defaultTCPPort)"
     @Published public var pairingToken: String = ""
     @Published public var recentMac: RecentMacRecord?
-    @Published public var connectionError: String?
+    @Published public var connectionError: String? {
+        didSet {
+            if let connectionError, !connectionError.isEmpty {
+                lastErrorForFeedback = connectionError
+            }
+        }
+    }
 
     // MARK: - Bidirectional Synced Config
     @Published public private(set) var speechMode: SpeechMode = .zhToZh
@@ -71,8 +77,21 @@ public final class SpeakViewModel: ObservableObject {
     @Published public private(set) var aiStreamText: String = ""
     @Published public private(set) var finalText: String = ""
     @Published public private(set) var lastLatencyMs: Int?
-    @Published public var errorBanner: String?
+    @Published public var errorBanner: String? {
+        didSet {
+            if let errorBanner, !errorBanner.isEmpty {
+                lastErrorForFeedback = errorBanner
+            }
+        }
+    }
     @Published public var toastMessage: String?
+
+    // MARK: - Feedback State
+    @Published public var isFeedbackSheetPresented: Bool = false
+    @Published public private(set) var feedbackInitialCategory: FeedbackCategory = .bug
+    @Published public private(set) var feedbackDraftSummary: String = ""
+    @Published public private(set) var lastErrorForFeedback: String?
+    private var eventLog = FeedbackEventRingBuffer(capacity: 20)
 
     // MARK: - Private Services
     private let tcpClient = PeerTCPClient()
@@ -88,6 +107,7 @@ public final class SpeakViewModel: ObservableObject {
     private var lastSentPartialPair: (String, String)?
     private var recordingTimer: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
+    private var backgroundCleanupTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var recordingStartDate: Date?
 
@@ -259,17 +279,22 @@ public final class SpeakViewModel: ObservableObject {
         let previous = recognitionLocation
         recognitionLocation = location
         UserDefaults.standard.set(location.rawValue, forKey: DefaultsKey.recognitionLocation)
+        recordEvent(location == .onDevice ? "mode=onDevice" : "mode=desktopAudio")
         echoStatus = location == .onDevice
             ? "准备就绪 · \(IOSOnDeviceSpeechEngine.activeSource.displayName) 直传"
             : "准备就绪 · 20ms 低延迟采音"
 
         // Cleanly hand off AVAudioSession between engines before prewarming the newly selected engine.
         prewarmTask?.cancel()
+        let pendingCleanup = backgroundCleanupTask
+        backgroundCleanupTask = nil
+        pendingCleanup?.cancel()
         let currentSpeechMode = speechMode
         let currentNoiseMode = noiseMode
         let speechEngine = onDeviceSpeechEngine
         let pcmEngine = audioEngine
         prewarmTask = Task {
+            await pendingCleanup?.value
             if previous == .onDevice {
                 await speechEngine.deactivateSession()
             } else {
@@ -290,12 +315,16 @@ public final class SpeakViewModel: ObservableObject {
         heavyImpact.prepare()
         guard !isRecording else { return }
         prewarmTask?.cancel()
+        let pendingCleanup = backgroundCleanupTask
+        backgroundCleanupTask = nil
+        pendingCleanup?.cancel()
         let location = recognitionLocation
         let currentSpeechMode = speechMode
         let currentNoiseMode = noiseMode
         let speechEngine = onDeviceSpeechEngine
         let pcmEngine = audioEngine
         prewarmTask = Task {
+            await pendingCleanup?.value
             guard !Task.isCancelled else { return }
             if location == .onDevice {
                 await speechEngine.prewarm(speechMode: currentSpeechMode, noiseMode: currentNoiseMode)
@@ -306,18 +335,25 @@ public final class SpeakViewModel: ObservableObject {
     }
 
     public func handleAppDidBecomeActive() {
+        recordEvent("scene=active")
+        tcpClient.handleAppDidBecomeActive()
         prewarmActiveEngine()
     }
 
     public func handleAppDidBackground() {
+        recordEvent("scene=background")
         if isRecording {
             cancelActiveRecording()
         }
         prewarmTask?.cancel()
         prewarmTask = nil
-        audioEngine.deactivateSession()
+        backgroundCleanupTask?.cancel()
+        let pcmEngine = audioEngine
         let speechEngine = onDeviceSpeechEngine
-        Task {
+        backgroundCleanupTask = Task {
+            guard !Task.isCancelled else { return }
+            pcmEngine.deactivateSession()
+            guard !Task.isCancelled else { return }
             await speechEngine.deactivateSession()
         }
     }
@@ -433,7 +469,10 @@ public final class SpeakViewModel: ObservableObject {
     // MARK: - Recording State Machine
 
     public func beginHoldRecording() {
-        guard talkMode == .hold else { return }
+        guard talkMode == .hold else {
+            recordEvent("ptt=blocked(wrong_talk_mode)")
+            return
+        }
         startRecordingSession()
     }
 
@@ -474,6 +513,8 @@ public final class SpeakViewModel: ObservableObject {
 
     public func cancelActiveRecording() {
         guard isRecording else { return }
+        recordEvent("ptt=cancel")
+        recordEvent("audio=stop")
         let sessionLocation = activeSessionLocation
         activeSessionID = nil
         lastSentPartialPair = nil
@@ -508,6 +549,8 @@ public final class SpeakViewModel: ObservableObject {
 
     private func finishActiveRecording() {
         guard isRecording else { return }
+        recordEvent("ptt=up")
+        recordEvent("audio=stop")
         let sessionID = activeSessionID
         let sessionLocation = activeSessionLocation
         streamGateLock.withLock { isStreamingAudio = false }
@@ -555,17 +598,29 @@ public final class SpeakViewModel: ObservableObject {
 
     private func startRecordingSession() {
         guard isConnected else {
-            errorBanner = "请先连接一台 Mac 再开始语音输入"
-            selectedTab = .connect
+            switch connectionState {
+            case .connecting, .authenticating:
+                recordEvent("ptt=blocked(reconnecting)")
+                showToast("正在重连 Mac，请稍候…")
+            case .disconnected, .connected:
+                recordEvent("ptt=blocked(not_connected)")
+                showToast("请先连接一台 Mac")
+                selectedTab = .connect
+            }
             return
         }
-        guard !isRecording else { return }
+        guard !isRecording else {
+            recordEvent("ptt=blocked(already_recording)")
+            return
+        }
 
         let sessionID = UUID()
         let sessionLocation = recognitionLocation
         activeSessionID = sessionID
         activeSessionLocation = sessionLocation
         lastSentPartialPair = nil
+        recordEvent("ptt=down")
+        recordEvent(sessionLocation == .onDevice ? "audio=start(onDevice)" : "audio=start(desktopAudio)")
 
         errorBanner = nil
         committedText = ""
@@ -584,6 +639,9 @@ public final class SpeakViewModel: ObservableObject {
         mediumImpact.impactOccurred()
         mediumImpact.prepare()
         prewarmTask?.cancel()
+        let pendingCleanup = backgroundCleanupTask
+        backgroundCleanupTask = nil
+        pendingCleanup?.cancel()
 
         if sessionLocation == .desktopAudio {
             echoStatus = "正在采集 16kHz PCM…"
@@ -604,6 +662,7 @@ public final class SpeakViewModel: ObservableObject {
             let activeNoiseMode = noiseMode
             let pcmEngine = audioEngine
             Task {
+                await pendingCleanup?.value
                 do {
                     try await pcmEngine.start(noiseMode: activeNoiseMode)
                     let stillActive = await MainActor.run {
@@ -620,6 +679,7 @@ public final class SpeakViewModel: ObservableObject {
                         self.isRecording = false
                         self.stopRecordingTimer()
                         self.tcpClient.sendFrame(type: .audioCancel)
+                        self.recordEvent("audio=err(\(type(of: error)))")
                         self.errorBanner = error.localizedDescription
                         self.echoStatus = "麦克风采集启动失败"
                     }
@@ -644,6 +704,7 @@ public final class SpeakViewModel: ObservableObject {
             let client = tcpClient
 
             Task {
+                await pendingCleanup?.value
                 do {
                     _ = try await engine.start(
                         speechMode: activeSpeechMode,
@@ -692,6 +753,7 @@ public final class SpeakViewModel: ObservableObject {
                         self.isRecording = false
                         self.stopRecordingTimer()
                         self.tcpClient.sendFrame(type: .audioCancel)
+                        self.recordEvent("audio=err(\(type(of: error)))")
                         self.errorBanner = error.localizedDescription
                         self.echoStatus = "本机语音识别启动失败"
                     }
@@ -764,6 +826,7 @@ public final class SpeakViewModel: ObservableObject {
             }
 
         case .authOK(let ok):
+            errorBanner = nil
             connectionError = nil
             applyServerConfig(
                 speechModeRaw: ok.speechMode,
@@ -818,11 +881,15 @@ public final class SpeakViewModel: ObservableObject {
             )
 
         case .serverError(let err):
+            recordEvent("server=err(\(err.code))")
             errorBanner = "[\(err.code)] \(err.message)"
             if err.code == "AUTH_FAILED" {
                 connectionError = err.message
                 selectedTab = .connect
             }
+
+        case .lifecycleEvent(let ev):
+            recordEvent(ev)
         }
     }
 
@@ -856,6 +923,94 @@ public final class SpeakViewModel: ObservableObject {
         if let enrolled = voiceprintEnrolled {
             self.voiceprintEnrolled = enrolled
         }
+    }
+
+    // MARK: - Feedback
+
+    public func presentFeedback(
+        category: FeedbackCategory = .feature,
+        prefillError: String? = nil,
+        afterAlertDismiss: Bool = false
+    ) {
+        feedbackInitialCategory = category
+        if let prefillError, !prefillError.isEmpty {
+            lastErrorForFeedback = prefillError
+            feedbackDraftSummary = "遇到报错：\(prefillError)\n\n复现步骤：\n1. "
+        } else {
+            feedbackDraftSummary = ""
+        }
+
+        if afterAlertDismiss {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                self?.isFeedbackSheetPresented = true
+            }
+        } else {
+            isFeedbackSheetPresented = true
+        }
+    }
+
+    public func makeFeedbackDiagnostics() -> FeedbackDiagnostics {
+        let info = Bundle.main.infoDictionary
+        let shortVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let buildNumber = info?["CFBundleVersion"] as? String ?? "1"
+        let appVersion = "\(shortVersion) (\(buildNumber))"
+
+        let sanitizedConnection: String
+        switch connectionState {
+        case .connected(_, let channel, let rtt):
+            if let rtt {
+                sanitizedConnection = "\(channel) · \(rtt)ms"
+            } else {
+                sanitizedConnection = channel
+            }
+        case .connecting:
+            sanitizedConnection = "连接中"
+        case .authenticating:
+            sanitizedConnection = "鉴权中"
+        case .disconnected:
+            sanitizedConnection = "未连接"
+        }
+
+        let recognitionModeLabel: String
+        if recognitionLocation == .onDevice {
+            let sourceName = IOSOnDeviceSpeechEngine.activeSource == .speechAnalyzer
+                ? "SpeechAnalyzer"
+                : "SFSpeech"
+            recognitionModeLabel = "本机转写 (\(sourceName))"
+        } else {
+            recognitionModeLabel = "传语音给电脑"
+        }
+
+        return FeedbackDiagnostics(
+            appVersion: appVersion,
+            platform: "iOS",
+            osVersion: UIDevice.current.systemVersion,
+            deviceModel: Self.hardwareModelIdentifier(),
+            connectionStatus: sanitizedConnection,
+            recognitionMode: recognitionModeLabel,
+            speechMode: "\(speechMode.displayName) (\(speechMode.rawValue))",
+            noiseMode: "\(noiseMode.displayName) (\(noiseMode.rawValue))",
+            liveInject: liveInject,
+            aiEnabled: aiEnabled,
+            lastError: lastErrorForFeedback,
+            recentEvents: eventLog.snapshot()
+        )
+    }
+
+    private func recordEvent(_ event: String) {
+        eventLog.record(event)
+    }
+
+    private static func hardwareModelIdentifier() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let mirror = Mirror(reflecting: systemInfo.machine)
+        let identifier = mirror.children.reduce(into: "") { result, element in
+            guard let value = element.value as? Int8, value != 0 else { return }
+            result.append(String(UnicodeScalar(UInt8(value))))
+        }
+        return identifier.isEmpty ? UIDevice.current.model : identifier
     }
 
     // MARK: - Utilities

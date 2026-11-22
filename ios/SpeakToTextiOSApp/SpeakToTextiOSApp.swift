@@ -35,6 +35,16 @@ struct SpeakToTextiOSApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.18), value: viewModel.toastMessage)
+            .sheet(isPresented: $viewModel.isFeedbackSheetPresented) {
+                FeedbackSheet(
+                    initialCategory: viewModel.feedbackInitialCategory,
+                    initialSummary: viewModel.feedbackDraftSummary,
+                    diagnostics: viewModel.makeFeedbackDiagnostics(),
+                    onCopyToast: { message in
+                        viewModel.showToast(message)
+                    }
+                )
+            }
             .onChange(of: scenePhase) { phase in
                 switch phase {
                 case .active:

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -87,6 +88,9 @@ fun VoiceScreen(
     onSetCancelling: (Boolean) -> Unit,
     onFinishRecording: (Boolean) -> Unit,
     onCopyText: (String) -> Unit,
+    onOpenFeedback: () -> Unit,
+    onOpenBugFeedback: (String?) -> Unit,
+    onBlockedPtt: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticColors.current
@@ -98,11 +102,12 @@ fun VoiceScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Top Bar: Connection Pill + Mac Name + Switch Device Button
+        // Top Bar: Connection Pill + Mac Name + Switch Device & Feedback Button
         VoiceTopBar(
             connectionState = state.connectionState,
             rttMs = state.rttMs,
-            onSwitchDevice = onSwitchDevice
+            onSwitchDevice = onSwitchDevice,
+            onOpenFeedback = onOpenFeedback
         )
         HorizontalDivider(color = semantic.hairline, thickness = 1.dp)
 
@@ -112,7 +117,7 @@ fun VoiceScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Permission or Disconnected Banner
+            // Permission, Error, or Disconnected Banner
             if (!hasMicPermission) {
                 ActionBanner(
                     text = "需要麦克风权限才能采集语音",
@@ -121,16 +126,30 @@ fun VoiceScreen(
                     contentColor = semantic.amberText,
                     onAction = onRequestMicPermission
                 )
+            } else if (!state.errorMessage.isNullOrBlank()) {
+                ActionBanner(
+                    text = state.errorMessage,
+                    actionLabel = "反馈此问题",
+                    containerColor = semantic.redSoft,
+                    contentColor = semantic.redText,
+                    onAction = { onOpenBugFeedback(state.errorMessage) }
+                )
             } else if (state.connectionState is ConnectionState.Disconnected &&
                 (!state.connectionState.reason.isNullOrBlank() || state.canReconnect)
             ) {
                 val reason = state.connectionState.reason ?: "未连接到 Mac"
+                val isFailureReason = !state.connectionState.reason.isNullOrBlank() &&
+                    state.connectionState.reason != MainViewModel.MANUAL_DISCONNECT_REASON
                 ActionBanner(
                     text = reason,
                     actionLabel = if (state.canReconnect) "一键重连" else "去连接",
-                    containerColor = semantic.amberSoft,
-                    contentColor = semantic.amberText,
-                    onAction = if (state.canReconnect) onReconnect else onSwitchDevice
+                    secondaryActionLabel = if (isFailureReason) "反馈此问题" else null,
+                    containerColor = if (isFailureReason) semantic.redSoft else semantic.amberSoft,
+                    contentColor = if (isFailureReason) semantic.redText else semantic.amberText,
+                    onAction = if (state.canReconnect) onReconnect else onSwitchDevice,
+                    onSecondaryAction = if (isFailureReason) {
+                        { onOpenBugFeedback(reason) }
+                    } else null
                 )
             }
 
@@ -221,7 +240,8 @@ fun VoiceScreen(
                 onStartRecording = onStartRecording,
                 onSetCancelling = onSetCancelling,
                 onFinishRecording = onFinishRecording,
-                onSwitchDevice = onSwitchDevice
+                onSwitchDevice = onSwitchDevice,
+                onBlockedPtt = onBlockedPtt
             )
         }
     }
@@ -231,7 +251,8 @@ fun VoiceScreen(
 private fun VoiceTopBar(
     connectionState: ConnectionState,
     rttMs: Int?,
-    onSwitchDevice: () -> Unit
+    onSwitchDevice: () -> Unit,
+    onOpenFeedback: () -> Unit
 ) {
     val semantic = LocalSemanticColors.current
 
@@ -317,21 +338,43 @@ private fun VoiceTopBar(
             )
         }
 
-        FilledTonalButton(
-            onClick = onSwitchDevice,
-            shape = RoundedCornerShape(99.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
-            modifier = Modifier.height(30.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "切设备",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            FilledTonalButton(
+                onClick = onSwitchDevice,
+                shape = RoundedCornerShape(99.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                modifier = Modifier.height(30.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
+                Text(
+                    text = "切设备",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onOpenFeedback,
+                shape = CircleShape,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(30.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = semantic.textSecondary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Feedback,
+                    contentDescription = "意见反馈",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -350,7 +393,9 @@ private fun ActionBanner(
     actionLabel: String,
     containerColor: Color,
     contentColor: Color,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     Surface(
         color = containerColor,
@@ -371,24 +416,40 @@ private fun ActionBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(
-                onClick = onAction,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.height(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = actionLabel,
-                    color = contentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (secondaryActionLabel != null && onSecondaryAction != null) {
+                    TextButton(
+                        onClick = onSecondaryAction,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text(
+                            text = secondaryActionLabel,
+                            color = contentColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = actionLabel,
+                        color = contentColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -597,7 +658,8 @@ private fun ThumbRecordingZone(
     onStartRecording: () -> Boolean,
     onSetCancelling: (Boolean) -> Unit,
     onFinishRecording: (Boolean) -> Unit,
-    onSwitchDevice: () -> Unit
+    onSwitchDevice: () -> Unit,
+    onBlockedPtt: (String) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     val haptic = LocalHapticFeedback.current
@@ -709,10 +771,12 @@ private fun ThumbRecordingZone(
                         down.consume()
 
                         if (!currentHasMic) {
+                            onBlockedPtt("no_mic_perm")
                             onRequestMicPermission()
                             return@awaitEachGesture
                         }
                         if (!currentConnected) {
+                            onBlockedPtt("not_connected")
                             onSwitchDevice()
                             return@awaitEachGesture
                         }

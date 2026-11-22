@@ -81,6 +81,8 @@ fun ConnectScreen(
     onConnectBluetooth: (PairedBluetoothDevice) -> Unit,
     onDisconnect: () -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenFeedback: () -> Unit,
+    onOpenBugFeedback: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticColors.current
@@ -105,21 +107,39 @@ fun ConnectScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            if (state.connectionState is ConnectionState.Connected) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (state.connectionState is ConnectionState.Connected) {
+                    TextButton(
+                        onClick = onDisconnect,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("断开当前连接", fontSize = 12.sp, color = semantic.redText)
+                    }
+                } else {
+                    Text(
+                        text = "双通道切换",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = semantic.textSecondary
+                    )
+                }
+
                 TextButton(
-                    onClick = onDisconnect,
+                    onClick = onOpenFeedback,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.height(28.dp)
                 ) {
-                    Text("断开当前连接", fontSize = 12.sp, color = semantic.redText)
+                    Text(
+                        text = "反馈",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
-            } else {
-                Text(
-                    text = "双通道切换",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    color = semantic.textSecondary
-                )
             }
         }
         HorizontalDivider(color = semantic.hairline, thickness = 1.dp)
@@ -168,14 +188,16 @@ fun ConnectScreen(
                 onManualHostChange = onManualHostChange,
                 onManualPortChange = onManualPortChange,
                 onTokenChange = onTokenChange,
-                onShowMessage = onShowMessage
+                onShowMessage = onShowMessage,
+                onOpenBugFeedback = onOpenBugFeedback
             )
         } else {
             BluetoothConnectTab(
                 state = state,
                 onRequestBluetoothPermission = onRequestBluetoothPermission,
                 onRefreshBluetooth = onRefreshBluetooth,
-                onConnectBluetooth = onConnectBluetooth
+                onConnectBluetooth = onConnectBluetooth,
+                onOpenBugFeedback = onOpenBugFeedback
             )
         }
     }
@@ -190,7 +212,8 @@ private fun WifiConnectTab(
     onManualHostChange: (String) -> Unit,
     onManualPortChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenBugFeedback: (String?) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     val clipboard = LocalClipboardManager.current
@@ -243,18 +266,39 @@ private fun WifiConnectTab(
             }
         }
 
-        if (!state.nsdError.isNullOrBlank()) {
+        val disconnectErr = (state.connectionState as? ConnectionState.Disconnected)?.reason
+            ?.takeIf { it.isNotBlank() && it != MainViewModel.MANUAL_DISCONNECT_REASON }
+        val activeWifiError = state.nsdError?.takeIf { it.isNotBlank() } ?: disconnectErr
+        if (!activeWifiError.isNullOrBlank()) {
             Surface(
-                color = semantic.amberSoft,
+                color = semantic.redSoft,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = state.nsdError,
-                    color = semantic.amberText,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(10.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = activeWifiError,
+                        color = semantic.redText,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { onOpenBugFeedback(activeWifiError) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(26.dp)
+                    ) {
+                        Text(
+                            text = "反馈此问题",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.redText
+                        )
+                    }
+                }
             }
         }
 
@@ -486,7 +530,8 @@ private fun BluetoothConnectTab(
     state: MainUiState,
     onRequestBluetoothPermission: () -> Unit,
     onRefreshBluetooth: () -> Unit,
-    onConnectBluetooth: (PairedBluetoothDevice) -> Unit
+    onConnectBluetooth: (PairedBluetoothDevice) -> Unit,
+    onOpenBugFeedback: (String?) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     val context = LocalContext.current
@@ -522,6 +567,41 @@ private fun BluetoothConnectTab(
                 )
                 Spacer(Modifier.width(3.dp))
                 Text("刷新", fontSize = 12.sp)
+            }
+        }
+
+        val disconnectErr = (state.connectionState as? ConnectionState.Disconnected)?.reason
+            ?.takeIf { it.isNotBlank() && it != MainViewModel.MANUAL_DISCONNECT_REASON }
+        if (!disconnectErr.isNullOrBlank()) {
+            Surface(
+                color = semantic.redSoft,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = disconnectErr,
+                        color = semantic.redText,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { onOpenBugFeedback(disconnectErr) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(26.dp)
+                    ) {
+                        Text(
+                            text = "反馈此问题",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.redText
+                        )
+                    }
+                }
             }
         }
 
