@@ -138,8 +138,14 @@ jobs:
           if [[ -n "$XCODE_26" ]]; then sudo xcode-select -s "$XCODE_26"; fi
           swift --version
 
-      - name: Set up sherpa-onnx dylibs
-        run: Scripts/setup_sherpa.sh
+      - name: Fetch sherpa-onnx dylibs & C header (models are downloaded in-app)
+        run: |
+          V=v2.0.2
+          A=sherpa-onnx-$V-osx-arm64-shared-no-tts-lib
+          mkdir -p Vendor/sherpa-onnx/lib Vendor/sherpa-onnx/include/sherpa-onnx/c-api
+          curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/$V/$A.tar.bz2" | tar -xj -C "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/$A/lib/libsherpa-onnx-c-api.dylib" "$RUNNER_TEMP/$A/lib/libonnxruntime.dylib" Vendor/sherpa-onnx/lib/
+          curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$V/sherpa-onnx/c-api/c-api.h" -o Vendor/sherpa-onnx/include/sherpa-onnx/c-api/c-api.h
 
       - name: Run unit tests
         run: swift test
