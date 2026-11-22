@@ -1,15 +1,17 @@
-name: Build Desktop (Windows & Linux)
+name: Build Desktop (macOS, Windows & Linux)
 
 on:
   push:
     branches: [ main ]
     paths:
       - "desktop/**"
+      - "macos/**"
       - ".github/workflows/build-desktop.yml"
   pull_request:
     branches: [ main ]
     paths:
       - "desktop/**"
+      - "macos/**"
       - ".github/workflows/build-desktop.yml"
   workflow_dispatch:
 
@@ -48,6 +50,34 @@ jobs:
         with:
           name: SpeakToText-Windows-x64
           path: desktop/dist/SpeakToText-Windows.exe
+
+      - name: Build Windows app folder for installer
+        run: |
+          pyinstaller --noconfirm --windowed --onedir `
+            --name SpeakToText `
+            --collect-all sherpa_onnx `
+            --collect-submodules PySide6 `
+            --hidden-import keyring.backends `
+            speak_to_text/__main__.py
+
+      - name: Build Windows installer with Inno Setup
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            if (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") {
+              $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+            } else {
+              choco install innosetup -y --no-progress
+              $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+            }
+          }
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          iscc "/DAppVersion=$version" packaging\windows\SpeakToText.iss
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeakToText-Windows-x64-Setup
+          path: desktop/dist/SpeakToText-*-Windows-x64-Setup.exe
 
   build-linux:
     runs-on: ubuntu-latest
@@ -93,3 +123,32 @@ jobs:
         with:
           name: SpeakToText-Linux-x86_64
           path: desktop/dist/SpeakToText-Linux-x86_64.tar.gz
+
+  build-macos:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest Xcode 26
+        run: |
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$XCODE_26" ]]; then sudo xcode-select -s "$XCODE_26"; fi
+          swift --version
+
+      - name: Set up sherpa-onnx dylibs
+        run: Scripts/setup_sherpa.sh
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build DMG
+        run: Scripts/build_dmg.sh
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeakToText-macOS-arm64
+          path: macos/build/SpeakToText-*-macOS-arm64.dmg
