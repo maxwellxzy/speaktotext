@@ -17,14 +17,19 @@ on:
 jobs:
   build-ios:
     name: Test Core & Build Unsigned IPA
-    runs-on: macos-latest
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show Xcode & Swift versions
+      - name: Select latest Xcode 26 & show versions
         run: |
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$XCODE_26" ]]; then
+            echo "Selecting $XCODE_26"
+            sudo xcode-select -s "$XCODE_26"
+          fi
           xcodebuild -version
           swift --version
 
