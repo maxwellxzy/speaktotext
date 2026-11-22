@@ -1,10 +1,10 @@
 import SpeakToTextiOSCore
 import SwiftUI
+import UIKit
 
 public struct VoiceInputView: View {
     @ObservedObject var viewModel: SpeakViewModel
 
-    @State private var isPressingHold: Bool = false
     private let swipeCancelThreshold: CGFloat = -56
 
     public init(viewModel: SpeakViewModel) {
@@ -30,6 +30,10 @@ public struct VoiceInputView: View {
             .padding(.bottom, 12)
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .defersSystemGestures(on: .bottom)
+        .onAppear {
+            viewModel.prewarmActiveEngine()
+        }
         .alert("提示", isPresented: Binding(
             get: { viewModel.errorBanner != nil },
             set: { if !$0 { viewModel.errorBanner = nil } }
@@ -465,19 +469,19 @@ public struct VoiceInputView: View {
 
         if viewModel.talkMode == .hold {
             buttonContent
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            if !isPressingHold {
-                                isPressingHold = true
-                                viewModel.beginHoldRecording()
-                            }
-                            viewModel.updateHoldSwipeCancel(value.translation.height < swipeCancelThreshold)
-                        }
-                        .onEnded { _ in
-                            isPressingHold = false
+                .overlay(
+                    InstantPTTTouchOverlay(
+                        swipeCancelThreshold: swipeCancelThreshold,
+                        onPressDown: {
+                            viewModel.beginHoldRecording()
+                        },
+                        onSwipeCancelChanged: { cancelling in
+                            viewModel.updateHoldSwipeCancel(cancelling)
+                        },
+                        onPressUp: {
                             viewModel.endHoldRecording()
                         }
+                    )
                 )
         } else {
             Button {
@@ -525,5 +529,70 @@ private struct LiveWaveformView: View {
         }
         .frame(height: 22)
         .animation(.easeOut(duration: 0.08), value: level)
+    }
+}
+
+/// Zero-delay raw UIKit touch responder for the bottom "按住说话" button.
+/// Fires `onPressDown` on the very first `touchesBegan` frame (~8ms on 120Hz ProMotion)
+/// without SwiftUI `DragGesture` / `TabView` / system edge-gesture disambiguation lag.
+private struct InstantPTTTouchOverlay: UIViewRepresentable {
+    let swipeCancelThreshold: CGFloat
+    let onPressDown: () -> Void
+    let onSwipeCancelChanged: (Bool) -> Void
+    let onPressUp: () -> Void
+
+    func makeUIView(context: Context) -> TouchCaptureView {
+        let view = TouchCaptureView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = false
+        view.isExclusiveTouch = true
+        updateCallbacks(on: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: TouchCaptureView, context: Context) {
+        updateCallbacks(on: uiView)
+    }
+
+    private func updateCallbacks(on view: TouchCaptureView) {
+        view.swipeCancelThreshold = swipeCancelThreshold
+        view.onPressDown = onPressDown
+        view.onSwipeCancelChanged = onSwipeCancelChanged
+        view.onPressUp = onPressUp
+    }
+
+    final class TouchCaptureView: UIView {
+        var swipeCancelThreshold: CGFloat = -56
+        var onPressDown: (() -> Void)?
+        var onSwipeCancelChanged: ((Bool) -> Void)?
+        var onPressUp: (() -> Void)?
+
+        private var activeTouch: UITouch?
+        private var startY: CGFloat = 0
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard activeTouch == nil, let touch = touches.first else { return }
+            activeTouch = touch
+            startY = touch.location(in: self).y
+            onPressDown?()
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let activeTouch, touches.contains(activeTouch) else { return }
+            let dy = activeTouch.location(in: self).y - startY
+            onSwipeCancelChanged?(dy < swipeCancelThreshold)
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let activeTouch, touches.contains(activeTouch) else { return }
+            self.activeTouch = nil
+            onPressUp?()
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let activeTouch, touches.contains(activeTouch) else { return }
+            self.activeTouch = nil
+            onPressUp?()
+        }
     }
 }

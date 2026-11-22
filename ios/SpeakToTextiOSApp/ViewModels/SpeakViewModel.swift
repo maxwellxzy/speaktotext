@@ -78,12 +78,16 @@ public final class SpeakViewModel: ObservableObject {
     private let tcpClient = PeerTCPClient()
     private let audioEngine = LowLatencyAudioEngine()
     private let onDeviceSpeechEngine = IOSOnDeviceSpeechEngine()
+    private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private let heavyImpact = UIImpactFeedbackGenerator(style: .heavy)
     private let streamGateLock = NSLock()
     private nonisolated(unsafe) var isStreamingAudio: Bool = false
     private var activeSessionID: UUID?
     private var activeSessionLocation: RecognitionLocation = .desktopAudio
     private var lastSentPartialPair: (String, String)?
     private var recordingTimer: Task<Void, Never>?
+    private var prewarmTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var recordingStartDate: Date?
 
@@ -252,11 +256,70 @@ public final class SpeakViewModel: ObservableObject {
         if isRecording {
             cancelActiveRecording()
         }
+        let previous = recognitionLocation
         recognitionLocation = location
         UserDefaults.standard.set(location.rawValue, forKey: DefaultsKey.recognitionLocation)
         echoStatus = location == .onDevice
             ? "准备就绪 · \(IOSOnDeviceSpeechEngine.activeSource.displayName) 直传"
             : "准备就绪 · 20ms 低延迟采音"
+
+        // Cleanly hand off AVAudioSession between engines before prewarming the newly selected engine.
+        prewarmTask?.cancel()
+        let currentSpeechMode = speechMode
+        let currentNoiseMode = noiseMode
+        let speechEngine = onDeviceSpeechEngine
+        let pcmEngine = audioEngine
+        prewarmTask = Task {
+            if previous == .onDevice {
+                await speechEngine.deactivateSession()
+            } else {
+                pcmEngine.deactivateSession()
+            }
+            guard !Task.isCancelled else { return }
+            if location == .onDevice {
+                await speechEngine.prewarm(speechMode: currentSpeechMode, noiseMode: currentNoiseMode)
+            } else {
+                pcmEngine.prewarm(noiseMode: currentNoiseMode)
+            }
+        }
+    }
+
+    public func prewarmActiveEngine() {
+        mediumImpact.prepare()
+        lightImpact.prepare()
+        heavyImpact.prepare()
+        guard !isRecording else { return }
+        prewarmTask?.cancel()
+        let location = recognitionLocation
+        let currentSpeechMode = speechMode
+        let currentNoiseMode = noiseMode
+        let speechEngine = onDeviceSpeechEngine
+        let pcmEngine = audioEngine
+        prewarmTask = Task {
+            guard !Task.isCancelled else { return }
+            if location == .onDevice {
+                await speechEngine.prewarm(speechMode: currentSpeechMode, noiseMode: currentNoiseMode)
+            } else {
+                pcmEngine.prewarm(noiseMode: currentNoiseMode)
+            }
+        }
+    }
+
+    public func handleAppDidBecomeActive() {
+        prewarmActiveEngine()
+    }
+
+    public func handleAppDidBackground() {
+        if isRecording {
+            cancelActiveRecording()
+        }
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        audioEngine.deactivateSession()
+        let speechEngine = onDeviceSpeechEngine
+        Task {
+            await speechEngine.deactivateSession()
+        }
     }
 
     // MARK: - Connection Actions
@@ -334,6 +397,7 @@ public final class SpeakViewModel: ObservableObject {
         guard speechMode != mode else { return }
         speechMode = mode
         sendSyncConfig(SyncConfigPayload(speechMode: mode.rawValue))
+        prewarmActiveEngine()
     }
 
     public func setLiveInject(_ enabled: Bool) {
@@ -346,6 +410,7 @@ public final class SpeakViewModel: ObservableObject {
         guard noiseMode != mode else { return }
         noiseMode = mode
         sendSyncConfig(SyncConfigPayload(noiseMode: mode.rawValue))
+        prewarmActiveEngine()
     }
 
     public func setAIEnabled(_ enabled: Bool) {
@@ -379,8 +444,13 @@ public final class SpeakViewModel: ObservableObject {
             streamGateLock.withLock {
                 isStreamingAudio = !cancelling
             }
-            let generator = UIImpactFeedbackGenerator(style: cancelling ? .heavy : .light)
-            generator.impactOccurred()
+            if cancelling {
+                heavyImpact.impactOccurred()
+                heavyImpact.prepare()
+            } else {
+                lightImpact.impactOccurred()
+                lightImpact.prepare()
+            }
         }
     }
 
@@ -414,11 +484,13 @@ public final class SpeakViewModel: ObservableObject {
         audioLevel = 0
 
         if sessionLocation == .desktopAudio {
-            _ = audioEngine.stop(flushRemainder: false)
+            _ = audioEngine.stop(flushRemainder: false, deactivateAudioSession: false)
+            prewarmActiveEngine()
         } else {
             let engine = onDeviceSpeechEngine
-            Task {
-                await engine.cancel()
+            Task { @MainActor [weak self] in
+                await engine.cancel(deactivateAudioSession: false)
+                self?.prewarmActiveEngine()
             }
         }
         tcpClient.sendFrame(type: .audioCancel)
@@ -444,12 +516,12 @@ public final class SpeakViewModel: ObservableObject {
         stopRecordingTimer()
         audioLevel = 0
 
-        let impact = UIImpactFeedbackGenerator(style: .light)
-        impact.impactOccurred()
+        lightImpact.impactOccurred()
+        lightImpact.prepare()
 
         if sessionLocation == .desktopAudio {
             activeSessionID = nil
-            if let tail = audioEngine.stop(flushRemainder: true), !tail.isEmpty {
+            if let tail = audioEngine.stop(flushRemainder: true, deactivateAudioSession: false), !tail.isEmpty {
                 tcpClient.sendAudioPCM(tail)
             }
             tcpClient.sendFrame(type: .audioEnd)
@@ -469,11 +541,13 @@ public final class SpeakViewModel: ObservableObject {
                     self.committedText = textToSend
                     self.volatileText = ""
                     client.sendJSON(type: .clientTextFinal, value: ClientTextFinalPayload(text: textToSend))
+                    self.prewarmActiveEngine()
                 } catch {
                     guard let self, self.activeSessionID == sessionID else { return }
                     self.activeSessionID = nil
                     let fallback = (self.committedText + self.volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
                     client.sendJSON(type: .clientTextFinal, value: ClientTextFinalPayload(text: fallback))
+                    self.prewarmActiveEngine()
                 }
             }
         }
@@ -507,8 +581,9 @@ public final class SpeakViewModel: ObservableObject {
         recordingElapsedSec = 0
         startRecordingTimer()
 
-        let impact = UIImpactFeedbackGenerator(style: .medium)
-        impact.impactOccurred()
+        mediumImpact.impactOccurred()
+        mediumImpact.prepare()
+        prewarmTask?.cancel()
 
         if sessionLocation == .desktopAudio {
             echoStatus = "正在采集 16kHz PCM…"
@@ -527,9 +602,16 @@ public final class SpeakViewModel: ObservableObject {
             tcpClient.sendJSON(type: .audioStart, value: startPayload)
 
             let activeNoiseMode = noiseMode
+            let pcmEngine = audioEngine
             Task {
                 do {
-                    try await audioEngine.start(noiseMode: activeNoiseMode)
+                    try await pcmEngine.start(noiseMode: activeNoiseMode)
+                    let stillActive = await MainActor.run {
+                        self.activeSessionID == sessionID && self.isRecording
+                    }
+                    if !stillActive {
+                        _ = pcmEngine.stop(flushRemainder: false, deactivateAudioSession: false)
+                    }
                 } catch {
                     await MainActor.run {
                         guard self.activeSessionID == sessionID else { return }
@@ -597,6 +679,12 @@ public final class SpeakViewModel: ObservableObject {
                             }
                         }
                     )
+                    let stillActive = await MainActor.run {
+                        self.activeSessionID == sessionID && self.isRecording
+                    }
+                    if !stillActive {
+                        await engine.cancel(deactivateAudioSession: false)
+                    }
                 } catch {
                     await MainActor.run {
                         guard self.activeSessionID == sessionID else { return }

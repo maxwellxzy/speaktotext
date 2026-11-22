@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import SpeakToTextiOSCore
 
@@ -27,10 +27,16 @@ public enum AudioCaptureError: Error, LocalizedError {
     }
 }
 
+private final class CaptureConvertState: @unchecked Sendable {
+    let buffer: AVAudioPCMBuffer
+    var consumed: Bool = false
+    init(buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+}
+
 /// Low-latency 20ms iOS audio capture pipeline.
-/// Configures `AVAudioSession` with 16kHz preferred sample rate and 20ms IO buffer duration,
-/// converts microphone input via `AVAudioConverter` into 16kHz / 16-bit Signed LE / Mono PCM,
-/// emits exact 640-byte frames via `AudioPCMChunker`, and handles system interruptions cleanly.
+/// Configures `AVAudioSession` safely (`.playAndRecord` for both `.voiceChat` and `.measurement`
+/// to avoid `OSStatus -50` parameter errors), dynamically matches hardware input format via
+/// `AVAudioConverter` into 16kHz / 16-bit Signed LE / Mono PCM, and emits exact 640-byte frames.
 public final class LowLatencyAudioEngine: @unchecked Sendable {
     public var onPCMFrame: (@Sendable (Data) -> Void)?
     public var onAudioLevel: (@Sendable (Float) -> Void)?
@@ -40,8 +46,12 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
     private let stateLock = NSLock()
     private var chunker = AudioPCMChunker()
     private var converter: AVAudioConverter?
+    private var converterInputFormat: AVAudioFormat?
     private var targetFormat: AVAudioFormat?
     private var isRunning: Bool = false
+    private var tapInstalled: Bool = false
+    private var sessionActive: Bool = false
+    private var configuredVoiceChat: Bool?
     private var lastLevelDispatchNs: UInt64 = 0
     private var interruptionObserver: NSObjectProtocol?
 
@@ -55,13 +65,31 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
         }
     }
 
-    /// Requests microphone record permission if undetermined.
+    /// Requests microphone record permission if undetermined (fast synchronous check when already granted).
     public func requestPermission() async -> Bool {
-        await withCheckedContinuation { continuation in
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        let session = AVAudioSession.sharedInstance()
+        if session.recordPermission == .granted {
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            session.requestRecordPermission { granted in
                 continuation.resume(returning: granted)
             }
         }
+    }
+
+    /// Pre-warms `AVAudioSession` so pressing "按住说话" starts capturing with near-zero delay.
+    public func prewarm(noiseMode: NoiseMode) {
+        let session = AVAudioSession.sharedInstance()
+        guard session.recordPermission == .granted else { return }
+        let running = stateLock.withLock { isRunning }
+        guard !running else { return }
+        try? configureAudioSessionIfNeeded(noiseMode: noiseMode)
+    }
+
+    /// Deactivates the shared audio session cleanly (e.g. when app enters background or switches engine).
+    public func deactivateSession() {
+        _ = stop(flushRemainder: false, deactivateAudioSession: true)
     }
 
     /// Starts low-latency 16kHz / 20ms PCM capture.
@@ -71,20 +99,9 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
             throw AudioCaptureError.permissionDenied
         }
 
-        _ = stop(flushRemainder: false)
+        _ = stop(flushRemainder: false, deactivateAudioSession: false)
 
-        let session = AVAudioSession.sharedInstance()
-        let sessionMode: AVAudioSession.Mode = noiseMode.prefersVoiceChatAudioSession ? .voiceChat : .measurement
-        try session.setCategory(.record, mode: sessionMode, options: [])
-        try session.setPreferredSampleRate(Double(AudioPCMChunker.sampleRate))
-        try session.setPreferredIOBufferDuration(0.02) // 20ms hardware frame
-        try session.setActive(true, options: [])
-
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw AudioCaptureError.invalidHardwareFormat
-        }
+        try configureAudioSessionIfNeeded(noiseMode: noiseMode)
 
         guard let pcm16Format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
@@ -95,6 +112,16 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
             throw AudioCaptureError.converterUnavailable
         }
 
+        // Reset AVAudioEngine so `inputNode` picks up the latest AVAudioSession route/sample-rate cleanly.
+        engine.stop()
+        engine.reset()
+
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw AudioCaptureError.invalidHardwareFormat
+        }
+
         guard let audioConverter = AVAudioConverter(from: inputFormat, to: pcm16Format) else {
             throw AudioCaptureError.converterUnavailable
         }
@@ -102,13 +129,16 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
         stateLock.withLock {
             self.chunker.reset()
             self.converter = audioConverter
+            self.converterInputFormat = inputFormat
             self.targetFormat = pcm16Format
             self.lastLevelDispatchNs = 0
             self.isRunning = true
+            self.tapInstalled = true
         }
 
+        // Passing `format: nil` guarantees the tap matches bus 0's live hardware format without throwing OSStatus -50.
         let bufferSize = AVAudioFrameCount(max(320, Int((inputFormat.sampleRate * 0.02).rounded())))
-        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: inputFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, _ in
             self?.processInputBuffer(buffer)
         }
 
@@ -116,34 +146,56 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
         do {
             try engine.start()
         } catch {
-            inputNode.removeTap(onBus: 0)
-            stateLock.withLock {
-                self.isRunning = false
-                self.converter = nil
+            let hadTap = stateLock.withLock { () -> Bool in
+                let prev = tapInstalled
+                tapInstalled = false
+                isRunning = false
+                converter = nil
+                converterInputFormat = nil
+                return prev
             }
+            if hadTap {
+                inputNode.removeTap(onBus: 0)
+            }
+            engine.stop()
             throw AudioCaptureError.engineStartFailed(error)
         }
     }
 
     /// Stops audio capture and synchronously returns any partial trailing PCM bytes if `flushRemainder` is true.
     @discardableResult
-    public func stop(flushRemainder: Bool = true) -> Data? {
-        let wasRunning = stateLock.withLock { () -> Bool in
-            let prev = isRunning
+    public func stop(flushRemainder: Bool = true, deactivateAudioSession: Bool = false) -> Data? {
+        let (wasRunning, hadTap) = stateLock.withLock { () -> (Bool, Bool) in
+            let prevRun = isRunning
+            let prevTap = tapInstalled
             isRunning = false
-            return prev
+            tapInstalled = false
+            return (prevRun, prevTap)
         }
 
-        if wasRunning {
+        if hadTap {
             engine.inputNode.removeTap(onBus: 0)
+        }
+        if wasRunning || engine.isRunning {
             engine.stop()
-            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+        if deactivateAudioSession {
+            let wasActive = stateLock.withLock { () -> Bool in
+                let prev = sessionActive
+                sessionActive = false
+                configuredVoiceChat = nil
+                return prev
+            }
+            if wasActive {
+                try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            }
         }
 
         let tail: Data? = stateLock.withLock {
             let drained = flushRemainder ? chunker.flush(padWithSilence: false) : nil
             chunker.reset()
             converter = nil
+            converterInputFormat = nil
             return drained
         }
 
@@ -151,30 +203,72 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
         return tail
     }
 
+    // MARK: - Audio Session
+
+    private func configureAudioSessionIfNeeded(noiseMode: NoiseMode) throws {
+        let useVoiceChat = noiseMode.prefersVoiceChatAudioSession
+        let alreadyReady = stateLock.withLock {
+            sessionActive && configuredVoiceChat == useVoiceChat
+        }
+        if alreadyReady {
+            return
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        let sessionMode: AVAudioSession.Mode = useVoiceChat ? .voiceChat : .measurement
+        // IMPORTANT: `.voiceChat` requires `.playAndRecord` on iOS (passing `.record` throws OSStatus -50).
+        // Using `.playAndRecord` for both modes also avoids costly CoreAudio category switching.
+        try session.setCategory(
+            .playAndRecord,
+            mode: sessionMode,
+            options: [.defaultToSpeaker, .allowBluetooth]
+        )
+        // Best-effort hints; hardware routes locked to 48kHz/24kHz will be resampled cleanly by AVAudioConverter.
+        try? session.setPreferredSampleRate(Double(AudioPCMChunker.sampleRate))
+        try? session.setPreferredIOBufferDuration(0.02)
+        try session.setActive(true, options: [])
+
+        stateLock.withLock {
+            sessionActive = true
+            configuredVoiceChat = useVoiceChat
+        }
+    }
+
     // MARK: - Audio Processing
 
     private func processInputBuffer(_ inputBuffer: AVAudioPCMBuffer) {
-        let (running, activeConverter, outFormat) = stateLock.withLock {
-            (isRunning, converter, targetFormat)
+        let (running, activeConverter, outFormat): (Bool, AVAudioConverter?, AVAudioFormat?) = stateLock.withLock {
+            guard isRunning, let outFormat = targetFormat else {
+                return (false, nil, nil)
+            }
+            if let existing = converter, converterInputFormat == inputBuffer.format {
+                return (true, existing, outFormat)
+            }
+            if let fresh = AVAudioConverter(from: inputBuffer.format, to: outFormat) {
+                converter = fresh
+                converterInputFormat = inputBuffer.format
+                return (true, fresh, outFormat)
+            }
+            return (false, nil, nil)
         }
         guard running, let activeConverter, let outFormat else { return }
 
-        let ratio = outFormat.sampleRate / inputBuffer.format.sampleRate
-        let outFrameCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(inputBuffer.frameLength) * ratio)) + 16))
+        let ratio = outFormat.sampleRate / max(1.0, inputBuffer.format.sampleRate)
+        let outFrameCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(inputBuffer.frameLength) * ratio)) + 32))
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: outFrameCapacity) else {
             return
         }
 
         var error: NSError?
-        var consumed = false
+        let convertState = CaptureConvertState(buffer: inputBuffer)
         let status = activeConverter.convert(to: outputBuffer, error: &error) { _, outStatus in
-            if consumed {
+            if convertState.consumed {
                 outStatus.pointee = .noDataNow
                 return nil
             }
-            consumed = true
+            convertState.consumed = true
             outStatus.pointee = .haveData
-            return inputBuffer
+            return convertState.buffer
         }
 
         guard status != .error, error == nil, outputBuffer.frameLength > 0 else {
@@ -219,14 +313,17 @@ public final class LowLatencyAudioEngine: @unchecked Sendable {
                   let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
                 return
             }
-
             switch type {
             case .began:
-                let tail = self.stop(flushRemainder: true)
-                if let tail, !tail.isEmpty {
-                    self.onPCMFrame?(tail)
+                let wasRunning = self.stateLock.withLock { () -> Bool in
+                    self.sessionActive = false
+                    self.configuredVoiceChat = nil
+                    return self.isRunning
                 }
-                self.onInterruption?(.began)
+                if wasRunning {
+                    _ = self.stop(flushRemainder: false, deactivateAudioSession: false)
+                    self.onInterruption?(.began)
+                }
             case .ended:
                 let rawOptions = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)

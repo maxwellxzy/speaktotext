@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SpeakToTextiOSApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var viewModel = SpeakViewModel()
 
     var body: some Scene {
@@ -34,6 +35,16 @@ struct SpeakToTextiOSApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.18), value: viewModel.toastMessage)
+            .onChange(of: scenePhase) { phase in
+                switch phase {
+                case .active:
+                    viewModel.handleAppDidBecomeActive()
+                case .background:
+                    viewModel.handleAppDidBackground()
+                default:
+                    break
+                }
+            }
         }
     }
 }

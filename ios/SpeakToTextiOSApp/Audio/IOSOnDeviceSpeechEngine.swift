@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import SpeakToTextiOSCore
 #if canImport(Speech)
@@ -54,10 +54,17 @@ private final class UncheckedBox<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
-/// On-device iOS speech-to-text engine.
-/// - On iOS 26.0+ (compiled with Swift 6.2+ / Xcode 26 SDK): uses `SpeechAnalyzer` + `SpeechTranscriber([.volatileResults, .fastResults])`
-///   with `AssetInventory` model preparation and `.playAndRecord` / `.voiceChat` audio session for hardware Voice Isolation.
-/// - On iOS < 26.0 (or older Xcode SDKs): gracefully falls back to `SFSpeechRecognizer` (`requiresOnDeviceRecognition`).
+private final class SpeechConvertState: @unchecked Sendable {
+    let buffer: AVAudioPCMBuffer
+    var consumed: Bool = false
+    init(buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+}
+
+/// On-device iOS speech-to-text engine with zero-lag pre-warming.
+/// - On iOS 26.0+ (compiled with Swift 6.2+ / Xcode 26 SDK): pre-warms `AVAudioSession`,
+///   caches locale/asset metadata, and pre-prepares the next `SpeechAnalyzer` so pressing
+///   "按住说话" captures audio immediately without ~200ms cold-start lag.
+/// - On iOS < 26.0 (or older Xcode SDKs): gracefully falls back to `SFSpeechRecognizer`.
 public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
     public static var isIOS26OrLater: Bool {
         if #available(iOS 26.0, *) {
@@ -92,17 +99,35 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         #endif
     }
 
+    #if canImport(Speech) && compiler(>=6.2)
+    private struct PreparedSpeechAnalyzer {
+        let speechMode: SpeechMode
+        let module: AnyObject
+        let analyzer: AnyObject
+        let targetFormat: AVAudioFormat
+    }
+    #endif
+
     private let engine = AVAudioEngine()
     private let stateLock = NSLock()
     private var backend: Backend = .none
     private var isRunning: Bool = false
     private var tapInstalled: Bool = false
+    private var sessionActive: Bool = false
     private var committedText: String = ""
     private var volatileText: String = ""
     private var lastLevelDispatchNs: UInt64 = 0
     private var finalContinuation: CheckedContinuation<String, Never>?
     private var onInterruptionHandler: (@Sendable (AudioInterruptionEvent) -> Void)?
     private var interruptionObserver: NSObjectProtocol?
+
+    // Cached resolved locales and pre-warmed analyzer to eliminate ~200ms press-to-record delay.
+    private var cachedLocaleByMode: [SpeechMode: Locale] = [:]
+    private var cachedTargetFormatByMode: [SpeechMode: AVAudioFormat] = [:]
+    #if canImport(Speech) && compiler(>=6.2)
+    private var preparedAnalyzer: PreparedSpeechAnalyzer?
+    private var isPrewarming: Bool = false
+    #endif
 
     public init() {
         registerInterruptionObserver()
@@ -112,6 +137,55 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
+    }
+
+    /// Pre-warms `AVAudioSession`, resolves locale/assets, and prepares the next `SpeechAnalyzer`
+    /// in the background so pressing "按住说话" starts immediately.
+    public func prewarm(speechMode: SpeechMode, noiseMode: NoiseMode) async {
+        let session = AVAudioSession.sharedInstance()
+        guard session.recordPermission == .granted else { return }
+        let busy = stateLock.withLock { isRunning }
+        guard !busy else { return }
+
+        try? configureAudioSessionIfNeeded(noiseMode: noiseMode, forceVoiceChat: true)
+
+        #if canImport(Speech) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let shouldWarm = stateLock.withLock { () -> Bool in
+                if isRunning || isPrewarming { return false }
+                if let existing = preparedAnalyzer, existing.speechMode == speechMode {
+                    return false
+                }
+                isPrewarming = true
+                return true
+            }
+            guard shouldWarm else { return }
+            defer {
+                stateLock.withLock { isPrewarming = false }
+            }
+
+            do {
+                let prepared = try await buildPreparedSpeechAnalyzer(for: speechMode)
+                stateLock.withLock {
+                    if !isRunning {
+                        self.preparedAnalyzer = prepared
+                    }
+                }
+            } catch {
+                // Non-fatal: start() will retry and surface any actionable error when user speaks.
+            }
+        }
+        #endif
+    }
+
+    /// Releases the shared audio session cleanly (e.g. when app enters background or switches to desktop audio).
+    public func deactivateSession() async {
+        await cancel(deactivateAudioSession: true)
+        #if canImport(Speech) && compiler(>=6.2)
+        stateLock.withLock {
+            preparedAnalyzer = nil
+        }
+        #endif
     }
 
     public func start(
@@ -126,7 +200,16 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             throw OnDeviceSpeechError.microphonePermissionDenied
         }
 
-        await cancel()
+        // Only cancel if a previous session was somehow left open; never deactivate AVAudioSession here.
+        let needsCleanup = stateLock.withLock { () -> Bool in
+            switch backend {
+            case .none: return isRunning || tapInstalled
+            default: return true
+            }
+        }
+        if needsCleanup {
+            await cancel(deactivateAudioSession: false)
+        }
 
         stateLock.withLock {
             committedText = ""
@@ -166,7 +249,8 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             return current
         }
 
-        stopAudioEngineAndDeactivate()
+        // Keep AVAudioSession warm so the next press starts instantaneously.
+        stopAudioEngine(deactivateAudioSession: false)
 
         switch activeBackend {
         case .none:
@@ -198,7 +282,7 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         }
     }
 
-    public func cancel() async {
+    public func cancel(deactivateAudioSession: Bool = false) async {
         let (activeBackend, pendingCont) = stateLock.withLock { () -> (Backend, CheckedContinuation<String, Never>?) in
             let current = backend
             let cont = finalContinuation
@@ -210,7 +294,7 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         }
 
         pendingCont?.resume(returning: "")
-        stopAudioEngineAndDeactivate()
+        stopAudioEngine(deactivateAudioSession: deactivateAudioSession)
 
         switch activeBackend {
         case .none:
@@ -237,26 +321,26 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
 
     #if canImport(Speech) && compiler(>=6.2)
     @available(iOS 26.0, *)
-    private func startSpeechAnalyzerPath(
-        speechMode: SpeechMode,
-        noiseMode: NoiseMode,
-        onPartial: @escaping @Sendable (String, String) -> Void,
-        onAudioLevel: @escaping @Sendable (Float) -> Void
-    ) async throws {
-        try configureAudioSession(noiseMode: noiseMode, forceVoiceChat: true)
-
-        let requestedLocale = speechMode.sourceLocale
-        let supported = await SpeechTranscriber.supportedLocales
-        let systemEquivalent = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
-
+    private func buildPreparedSpeechAnalyzer(for speechMode: SpeechMode) async throws -> PreparedSpeechAnalyzer {
         let resolvedLocale: Locale
-        if let eq = systemEquivalent,
-           RecognitionRouting.resolveBestChineseLocale(requested: requestedLocale, supported: [eq]) != nil {
-            resolvedLocale = eq
-        } else if let best = RecognitionRouting.resolveBestChineseLocale(requested: requestedLocale, supported: supported) {
-            resolvedLocale = best
+        if let cached = stateLock.withLock({ cachedLocaleByMode[speechMode] }) {
+            resolvedLocale = cached
         } else {
-            throw OnDeviceSpeechError.localeUnsupported(requestedLocale.identifier)
+            let requestedLocale = speechMode.sourceLocale
+            let supported = await SpeechTranscriber.supportedLocales
+            let systemEquivalent = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
+
+            if let eq = systemEquivalent,
+               RecognitionRouting.resolveBestChineseLocale(requested: requestedLocale, supported: [eq]) != nil {
+                resolvedLocale = eq
+            } else if let best = RecognitionRouting.resolveBestChineseLocale(requested: requestedLocale, supported: supported) {
+                resolvedLocale = best
+            } else {
+                throw OnDeviceSpeechError.localeUnsupported(requestedLocale.identifier)
+            }
+            stateLock.withLock {
+                cachedLocaleByMode[speechMode] = resolvedLocale
+            }
         }
 
         let module = SpeechTranscriber(
@@ -266,49 +350,102 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             attributeOptions: []
         )
 
-        let status = await AssetInventory.status(forModules: [module])
-        switch status {
-        case .installed:
-            break
-        case .supported, .downloading:
-            if let installRequest = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-                try await installRequest.downloadAndInstall()
+        let targetFormat: AVAudioFormat
+        if let cachedFmt = stateLock.withLock({ cachedTargetFormatByMode[speechMode] }) {
+            targetFormat = cachedFmt
+        } else {
+            let status = await AssetInventory.status(forModules: [module])
+            switch status {
+            case .installed:
+                break
+            case .supported, .downloading:
+                if let installRequest = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+                    try await installRequest.downloadAndInstall()
+                }
+            case .unsupported:
+                throw OnDeviceSpeechError.localeUnsupported(resolvedLocale.identifier)
+            @unknown default:
+                break
             }
-        case .unsupported:
-            throw OnDeviceSpeechError.localeUnsupported(resolvedLocale.identifier)
-        @unknown default:
-            break
-        }
 
-        let source16kFormat = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: true
-        )!
-        guard let targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
-            compatibleWith: [module],
-            considering: source16kFormat
-        ) else {
-            throw OnDeviceSpeechError.audioConverterUnavailable
-        }
-
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw OnDeviceSpeechError.invalidHardwareFormat
-        }
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw OnDeviceSpeechError.audioConverterUnavailable
+            let source16kFormat = AVAudioFormat(
+                commonFormat: .pcmFormatInt16,
+                sampleRate: 16_000,
+                channels: 1,
+                interleaved: true
+            )!
+            guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(
+                compatibleWith: [module],
+                considering: source16kFormat
+            ) else {
+                throw OnDeviceSpeechError.audioConverterUnavailable
+            }
+            targetFormat = fmt
+            stateLock.withLock {
+                cachedTargetFormatByMode[speechMode] = fmt
+            }
         }
 
         let options = SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .processLifetime)
         let analyzer = SpeechAnalyzer(modules: [module], options: options)
         try await analyzer.prepareToAnalyze(in: targetFormat)
 
-        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        try await analyzer.start(inputSequence: stream)
+        return PreparedSpeechAnalyzer(
+            speechMode: speechMode,
+            module: module,
+            analyzer: analyzer,
+            targetFormat: targetFormat
+        )
+    }
 
+    @available(iOS 26.0, *)
+    private func startSpeechAnalyzerPath(
+        speechMode: SpeechMode,
+        noiseMode: NoiseMode,
+        onPartial: @escaping @Sendable (String, String) -> Void,
+        onAudioLevel: @escaping @Sendable (Float) -> Void
+    ) async throws {
+        try configureAudioSessionIfNeeded(noiseMode: noiseMode, forceVoiceChat: true)
+
+        // Consume pre-warmed analyzer immediately if available; otherwise build on demand.
+        let popped = stateLock.withLock { () -> PreparedSpeechAnalyzer? in
+            if let existing = preparedAnalyzer, existing.speechMode == speechMode {
+                preparedAnalyzer = nil
+                return existing
+            }
+            preparedAnalyzer = nil
+            return nil
+        }
+
+        let prepared: PreparedSpeechAnalyzer
+        if let popped {
+            prepared = popped
+        } else {
+            prepared = try await buildPreparedSpeechAnalyzer(for: speechMode)
+        }
+
+        guard let module = prepared.module as? SpeechTranscriber,
+              let analyzer = prepared.analyzer as? SpeechAnalyzer else {
+            throw OnDeviceSpeechError.speechFrameworkUnavailable
+        }
+        let targetFormat = prepared.targetFormat
+
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+
+        // Start microphone capture FIRST so opening syllables buffer into `AsyncStream` immediately with 0ms loss.
+        engine.stop()
+        engine.reset()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw OnDeviceSpeechError.invalidHardwareFormat
+        }
+        guard let initialConverter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw OnDeviceSpeechError.audioConverterUnavailable
+        }
+
+        let converterState = UncheckedBox((lock: NSLock(), converter: initialConverter, inFormat: inputFormat))
+        let formatBox = UncheckedBox(targetFormat)
         let resultTask = Task { [weak self] in
             do {
                 for try await result in module.results {
@@ -337,15 +474,20 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             self.tapInstalled = true
         }
 
-        let converterBox = UncheckedBox(converter)
-        let formatBox = UncheckedBox(targetFormat)
         let bufferSize = AVAudioFrameCount(max(320, Int((inputFormat.sampleRate * 0.02).rounded())))
-        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: inputFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, _ in
             guard let self else { return }
             let active = self.stateLock.withLock { self.isRunning }
             guard active else { return }
 
-            if let converted = Self.convertBuffer(buffer, using: converterBox.value, to: formatBox.value) {
+            let activeConverter: AVAudioConverter? = converterState.value.lock.withLock {
+                if buffer.format == converterState.value.inFormat {
+                    return converterState.value.converter
+                }
+                return AVAudioConverter(from: buffer.format, to: formatBox.value)
+            }
+            if let activeConverter,
+               let converted = Self.convertBuffer(buffer, using: activeConverter, to: formatBox.value) {
                 continuation.yield(AnalyzerInput(buffer: converted))
             }
             self.emitThrottledLevel(for: buffer, handler: onAudioLevel)
@@ -354,8 +496,9 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         engine.prepare()
         do {
             try engine.start()
+            try await analyzer.start(inputSequence: stream)
         } catch {
-            await cancel()
+            await cancel(deactivateAudioSession: false)
             throw OnDeviceSpeechError.engineStartFailed(error)
         }
     }
@@ -375,7 +518,7 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             throw OnDeviceSpeechError.speechRecognitionPermissionDenied
         }
 
-        try configureAudioSession(noiseMode: noiseMode, forceVoiceChat: true)
+        try configureAudioSessionIfNeeded(noiseMode: noiseMode, forceVoiceChat: true)
 
         let supported = Array(SFSpeechRecognizer.supportedLocales())
         let resolvedLocale = RecognitionRouting.resolveBestChineseLocale(
@@ -393,6 +536,8 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
             request.requiresOnDeviceRecognition = true
         }
 
+        engine.stop()
+        engine.reset()
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -439,7 +584,7 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
 
         let requestBox = UncheckedBox(request)
         let bufferSize = AVAudioFrameCount(max(320, Int((inputFormat.sampleRate * 0.02).rounded())))
-        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: inputFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, _ in
             guard let self else { return }
             let active = self.stateLock.withLock { self.isRunning }
             guard active else { return }
@@ -451,7 +596,7 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         do {
             try engine.start()
         } catch {
-            await cancel()
+            await cancel(deactivateAudioSession: false)
             throw OnDeviceSpeechError.engineStartFailed(error)
         }
     }
@@ -492,7 +637,11 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
     }
 
     private func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
-        await withCheckedContinuation { continuation in
+        let current = SFSpeechRecognizer.authorizationStatus()
+        if current == .authorized {
+            return .authorized
+        }
+        return await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
             }
@@ -503,31 +652,40 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
     // MARK: - Audio Session & Helpers
 
     private func requestMicrophonePermission() async -> Bool {
-        await withCheckedContinuation { continuation in
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        let session = AVAudioSession.sharedInstance()
+        if session.recordPermission == .granted {
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            session.requestRecordPermission { granted in
                 continuation.resume(returning: granted)
             }
         }
     }
 
-    private func configureAudioSession(noiseMode: NoiseMode, forceVoiceChat: Bool) throws {
+    private func configureAudioSessionIfNeeded(noiseMode: NoiseMode, forceVoiceChat: Bool) throws {
+        let alreadyActive = stateLock.withLock { sessionActive }
+        if alreadyActive {
+            return
+        }
+
         let session = AVAudioSession.sharedInstance()
         let useVoiceChat = forceVoiceChat || noiseMode.prefersVoiceChatAudioSession
-        if useVoiceChat {
-            try session.setCategory(
-                .playAndRecord,
-                mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetooth]
-            )
-        } else {
-            try session.setCategory(.record, mode: .measurement, options: [])
-        }
-        try session.setPreferredSampleRate(Double(AudioPCMChunker.sampleRate))
-        try session.setPreferredIOBufferDuration(0.02)
+        try session.setCategory(
+            .playAndRecord,
+            mode: useVoiceChat ? .voiceChat : .measurement,
+            options: [.defaultToSpeaker, .allowBluetooth]
+        )
+        try? session.setPreferredSampleRate(Double(AudioPCMChunker.sampleRate))
+        try? session.setPreferredIOBufferDuration(0.02)
         try session.setActive(true, options: [])
+
+        stateLock.withLock {
+            sessionActive = true
+        }
     }
 
-    private func stopAudioEngineAndDeactivate() {
+    private func stopAudioEngine(deactivateAudioSession: Bool) {
         let hadTap = stateLock.withLock { () -> Bool in
             let prev = tapInstalled
             tapInstalled = false
@@ -539,7 +697,16 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         if engine.isRunning {
             engine.stop()
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if deactivateAudioSession {
+            let wasActive = stateLock.withLock { () -> Bool in
+                let prev = sessionActive
+                sessionActive = false
+                return prev
+            }
+            if wasActive {
+                try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        }
     }
 
     private static func convertBuffer(
@@ -550,22 +717,22 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
         if inputBuffer.format == targetFormat {
             return inputBuffer
         }
-        let ratio = targetFormat.sampleRate / inputBuffer.format.sampleRate
-        let outFrameCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(inputBuffer.frameLength) * ratio)) + 16))
+        let ratio = targetFormat.sampleRate / max(1.0, inputBuffer.format.sampleRate)
+        let outFrameCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(inputBuffer.frameLength) * ratio)) + 32))
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrameCapacity) else {
             return nil
         }
 
         var error: NSError?
-        var consumed = false
+        let convertState = SpeechConvertState(buffer: inputBuffer)
         let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
-            if consumed {
+            if convertState.consumed {
                 outStatus.pointee = .noDataNow
                 return nil
             }
-            consumed = true
+            convertState.consumed = true
             outStatus.pointee = .haveData
-            return inputBuffer
+            return convertState.buffer
         }
         guard status != .error, error == nil, outputBuffer.frameLength > 0 else {
             return nil
@@ -625,7 +792,12 @@ public final class IOSOnDeviceSpeechEngine: @unchecked Sendable {
                   let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
                 return
             }
-            let handler = self.stateLock.withLock { self.onInterruptionHandler }
+            let handler = self.stateLock.withLock { () -> (@Sendable (AudioInterruptionEvent) -> Void)? in
+                if type == .began {
+                    self.sessionActive = false
+                }
+                return self.onInterruptionHandler
+            }
             switch type {
             case .began:
                 handler?(.began)
