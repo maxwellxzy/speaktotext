@@ -35,7 +35,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 760, height: 600)
+        .frame(minWidth: 740, minHeight: 580)
         .onAppear {
             appState.refreshLANIP()
             Task { await appState.refreshDiagnostics() }

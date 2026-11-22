@@ -4,18 +4,24 @@ import SpeakToTextCore
 import SwiftUI
 
 /// Non-activating floating `NSPanel` controller that shows live speech status without stealing editor focus.
+/// Uses `hostingView.sizingOptions = []` and state-keyed fixed panel sizes updated asynchronously
+/// to completely prevent AppKit/SwiftUI `updateWindowContentSizeExtremaIfNecessary` constraint re-entrancy.
 @MainActor
 public final class FloatingPreviewPanelController {
     private let panel: NSPanel
     private let hostingView: NSHostingView<AnyView>
     private var cancellable: AnyCancellable?
+    private var lastAppliedSize: CGSize?
+    private var latestState: FloatingHUDState = .hidden
 
     public init(appState: AppState) {
         let rootView = AnyView(FloatingPreviewHUDView().environmentObject(appState))
-        self.hostingView = NSHostingView(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
+        self.hostingView = hostingView
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 140),
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 68),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -27,45 +33,76 @@ public final class FloatingPreviewPanelController {
         panel.isOpaque = false
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = true
         panel.contentView = hostingView
         self.panel = panel
 
         self.cancellable = appState.$hudState
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                self?.updateVisibility(for: state)
+                self?.scheduleVisibilityUpdate(for: state)
             }
     }
 
-    private func updateVisibility(for state: FloatingHUDState) {
-        if case .hidden = state {
-            panel.orderOut(nil)
-            return
-        }
-
-        resizeAndPositionPanel()
-        panel.orderFrontRegardless()
-
-        // Re-measure on the next runloop turn after SwiftUI finishes multi-line layout passes.
+    private func scheduleVisibilityUpdate(for state: FloatingHUDState) {
+        latestState = state
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel.isVisible else { return }
-            self.resizeAndPositionPanel()
+            guard let self else { return }
+            self.applyVisibility(for: self.latestState)
         }
     }
 
-    private func resizeAndPositionPanel() {
-        hostingView.invalidateIntrinsicContentSize()
-        hostingView.layoutSubtreeIfNeeded()
-        let fittingSize = hostingView.fittingSize
-        let width = max(240, min(580, fittingSize.width))
-        let height = max(44, min(420, fittingSize.height))
+    private func applyVisibility(for state: FloatingHUDState) {
+        guard let targetSize = Self.panelSize(for: state) else {
+            if panel.isVisible {
+                panel.orderOut(nil)
+            }
+            lastAppliedSize = nil
+            return
+        }
 
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
-            let vf = screen.visibleFrame
-            let x = vf.midX - width / 2
-            let y = vf.minY + 72
-            panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        panel.ignoresMouseEvents = Self.ignoresMouseEvents(for: state)
+
+        if lastAppliedSize != targetSize || !panel.isVisible {
+            lastAppliedSize = targetSize
+            if let screen = NSScreen.main ?? NSScreen.screens.first {
+                let vf = screen.visibleFrame
+                let x = vf.midX - targetSize.width / 2
+                let y = vf.minY + 72
+                panel.setFrame(NSRect(x: x, y: y, width: targetSize.width, height: targetSize.height), display: true)
+            }
+        }
+
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private static func panelSize(for state: FloatingHUDState) -> CGSize? {
+        switch state {
+        case .hidden:
+            return nil
+        case .listeningCompact:
+            return CGSize(width: 400, height: 68)
+        case .done:
+            return CGSize(width: 360, height: 68)
+        case .listeningPreview:
+            return CGSize(width: 520, height: 190)
+        case .listeningBilingual:
+            return CGSize(width: 540, height: 230)
+        case .aiProcessing:
+            return CGSize(width: 560, height: 320)
+        case .aiError:
+            return CGSize(width: 520, height: 230)
+        }
+    }
+
+    private static func ignoresMouseEvents(for state: FloatingHUDState) -> Bool {
+        switch state {
+        case .aiProcessing, .aiError:
+            return false
+        case .hidden, .listeningCompact, .listeningPreview, .listeningBilingual, .done:
+            return true
         }
     }
 }
@@ -94,6 +131,7 @@ private struct FloatingPreviewHUDView: View {
             }
         }
         .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
     // State 1a: Compact Pill (Live Typing without AI)
@@ -123,7 +161,7 @@ private struct FloatingPreviewHUDView: View {
         .padding(.vertical, 9)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
     }
 
     // State 1b: Live Preview Card (AI enabled or batch-on-release mode)
@@ -149,22 +187,22 @@ private struct FloatingPreviewHUDView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(sourceText.isEmpty ? "正在聆听，请说话…" : sourceText)
-                .font(.system(size: 13.5))
-                .foregroundStyle(sourceText.isEmpty ? .secondary : .primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(5)
+            AutoScrollTextBox(
+                text: sourceText.isEmpty ? "正在聆听，请说话…" : sourceText,
+                font: .system(size: 13.5),
+                color: sourceText.isEmpty ? .secondary : .primary
+            )
         }
         .padding(14)
-        .frame(width: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
     }
 
     // State 2: Bilingual Live Translation Card
     private func bilingualCard(sourceText: String, translatedText: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HStack(spacing: 6) {
                     Circle().fill(Color.green).frame(width: 7, height: 7)
@@ -181,10 +219,11 @@ private struct FloatingPreviewHUDView: View {
                 Text(appState.speechMode == .zhToEn ? "中文原文（实时核对）" : "英文原文（实时核对）")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                Text(sourceText.isEmpty ? "正在聆听…" : sourceText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                AutoScrollTextBox(
+                    text: sourceText.isEmpty ? "正在聆听…" : sourceText,
+                    font: .system(size: 13),
+                    color: .secondary
+                )
             }
 
             Divider()
@@ -193,22 +232,23 @@ private struct FloatingPreviewHUDView: View {
                 Text(appState.liveInject ? "实时译文（同步直输光标）" : "实时译文（松手后上屏）")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                Text(translatedText.isEmpty ? "正在生成实时译文…" : translatedText)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(4)
+                AutoScrollTextBox(
+                    text: translatedText.isEmpty ? "正在生成实时译文…" : translatedText,
+                    font: .system(size: 14, weight: .medium),
+                    color: .primary
+                )
             }
         }
         .padding(14)
-        .frame(width: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
     }
 
     // State 3: AI Post-processing Card
     private func aiProcessingCard(presetName: String, rawText: String, streamedText: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HStack(spacing: 6) {
                     Circle().fill(Color.green).frame(width: 7, height: 7)
@@ -224,11 +264,14 @@ private struct FloatingPreviewHUDView: View {
             }
 
             DisclosureGroup(isExpanded: $rawExpanded) {
-                Text(rawText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4)
+                ScrollView {
+                    Text(rawText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 54)
+                .padding(.top, 4)
             } label: {
                 Text("语音原文（点击展开/折叠 · 已保留防丢失）")
                     .font(.system(size: 12, weight: .medium))
@@ -237,11 +280,11 @@ private struct FloatingPreviewHUDView: View {
             .padding(8)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
 
-            Text(streamedText.isEmpty ? "正在生成…" : streamedText)
-                .font(.system(size: 13.5))
-                .lineSpacing(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(8)
+            AutoScrollTextBox(
+                text: streamedText.isEmpty ? "正在生成…" : streamedText,
+                font: .system(size: 13.5),
+                color: .primary
+            )
 
             HStack {
                 Text("多行内容将以剪贴板保护 ⌘V 安全落入（防聊天框误发）")
@@ -263,10 +306,10 @@ private struct FloatingPreviewHUDView: View {
             }
         }
         .padding(14)
-        .frame(width: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
     }
 
     // State 4: Done Pill
@@ -278,9 +321,11 @@ private struct FloatingPreviewHUDView: View {
                 .foregroundStyle(isWarning ? .orange : .green)
             Text(title)
                 .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
             Text(subtitle)
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -291,7 +336,7 @@ private struct FloatingPreviewHUDView: View {
 
     // State 5: AI Error Fallback Card
     private func aiErrorCard(message: String, rawText: String, presetId: String?) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(.red)
@@ -301,12 +346,14 @@ private struct FloatingPreviewHUDView: View {
                     .lineLimit(2)
             }
 
-            Text(rawText)
-                .font(.system(size: 12.5))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(9)
-                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.red.opacity(0.22), lineWidth: 1))
+            AutoScrollTextBox(
+                text: rawText,
+                font: .system(size: 12.5),
+                color: .primary
+            )
+            .padding(8)
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.red.opacity(0.22), lineWidth: 1))
 
             HStack {
                 Spacer()
@@ -330,10 +377,10 @@ private struct FloatingPreviewHUDView: View {
             }
         }
         .padding(14)
-        .frame(width: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.red.opacity(0.35), lineWidth: 1))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
     }
 
     private var connectionStatusLabel: String {
@@ -346,6 +393,32 @@ private struct FloatingPreviewHUDView: View {
             return "蓝牙 · 已连接"
         case .none:
             return "等待连接"
+        }
+    }
+}
+
+private struct AutoScrollTextBox: View {
+    let text: String
+    let font: Font
+    let color: Color
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(text)
+                        .font(font)
+                        .foregroundStyle(color)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom")
+                }
+            }
+            .onChange(of: text) { _, _ in
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
         }
     }
 }

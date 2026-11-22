@@ -35,7 +35,7 @@ struct SpeakToTextApp: App {
                     }
                 )
         }
-        .windowResizability(.contentSize)
+        .windowResizability(.automatic)
         .defaultSize(width: 760, height: 600)
 
         MenuBarExtra {
