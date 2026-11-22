@@ -9,10 +9,11 @@ VENDOR_LIB="$VENDOR_DIR/lib"
 
 MODELS_DIR="$HOME/Library/Application Support/SpeakToText/models"
 SCRATCH_ROOT="/Users/maxwell/.gemini/antigravity-cli/brain/69dd2416-6181-4b6a-9c36-8cadababcabf/scratch/sherpa-bench"
+DENOISE_SCRATCH_ROOT="/Users/maxwell/.gemini/antigravity-cli/brain/69dd2416-6181-4b6a-9c36-8cadababcabf/scratch/denoise-bench"
 SHERPA_VERSION="v2.0.2"
 
 echo "==> Setting up sherpa-onnx ($SHERPA_VERSION) native C-API & models..."
-mkdir -p "$VENDOR_INC" "$VENDOR_LIB" "$MODELS_DIR/paraformer-int8" "$MODELS_DIR/ct-transformer-int8"
+mkdir -p "$VENDOR_INC" "$VENDOR_LIB" "$MODELS_DIR/paraformer-int8" "$MODELS_DIR/ct-transformer-int8" "$MODELS_DIR/denoiser"
 
 # 1. Install dylibs (prefer local scratch cache, fallback to GitHub Releases)
 if [[ ! -f "$VENDOR_LIB/libsherpa-onnx-c-api.dylib" || ! -f "$VENDOR_LIB/libonnxruntime.dylib" ]]; then
@@ -95,6 +96,40 @@ if [[ ! -s "$PUNCT_DIR/model.int8.onnx" || ! -s "$PUNCT_DIR/tokens.json" ]]; the
     cp -f "$TMP_PUNCT/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/model.int8.onnx" "$PUNCT_DIR/"
     cp -f "$TMP_PUNCT/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/tokens.json" "$PUNCT_DIR/"
     rm -rf "$TMP_PUNCT"
+  fi
+fi
+
+# 6. Install Speech Denoiser models (GTCRN + VoxLock int8)
+DENOISE_DIR="$MODELS_DIR/denoiser"
+CACHED_DENOISE="$DENOISE_SCRATCH_ROOT/models"
+
+if [[ ! -s "$DENOISE_DIR/gtcrn_simple.onnx" ]]; then
+  if [[ -s "$CACHED_DENOISE/gtcrn_simple.onnx" ]]; then
+    echo " -> Copying gtcrn_simple.onnx from local cache..."
+    cp -f "$CACHED_DENOISE/gtcrn_simple.onnx" "$DENOISE_DIR/gtcrn_simple.onnx"
+  else
+    echo " -> Downloading gtcrn_simple.onnx..."
+    curl -fL "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx" -o "$DENOISE_DIR/gtcrn_simple.onnx"
+  fi
+fi
+
+if [[ ! -s "$DENOISE_DIR/voxlock_enroll.onnx" ]]; then
+  if [[ -s "$CACHED_DENOISE/voxlock_enroll.onnx" ]]; then
+    echo " -> Copying voxlock_enroll.onnx from local cache..."
+    cp -f "$CACHED_DENOISE/voxlock_enroll.onnx" "$DENOISE_DIR/voxlock_enroll.onnx"
+  else
+    echo " -> Downloading voxlock_enroll.onnx..."
+    curl -fL "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/enroll.onnx" -o "$DENOISE_DIR/voxlock_enroll.onnx"
+  fi
+fi
+
+if [[ ! -s "$DENOISE_DIR/voxlock_chunk_int8.onnx" ]]; then
+  if [[ -s "$CACHED_DENOISE/voxlock_chunk_int8.onnx" ]]; then
+    echo " -> Copying voxlock_chunk_int8.onnx from local cache..."
+    cp -f "$CACHED_DENOISE/voxlock_chunk_int8.onnx" "$DENOISE_DIR/voxlock_chunk_int8.onnx"
+  else
+    echo " -> Downloading voxlock_chunk_int8.onnx..."
+    curl -fL "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/chunk_int8.onnx" -o "$DENOISE_DIR/voxlock_chunk_int8.onnx"
   fi
 fi
 

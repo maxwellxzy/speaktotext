@@ -63,16 +63,46 @@ public final class AppState: ObservableObject {
             defaults.set(asrEngineKind.rawValue, forKey: Keys.asrEngineKind)
             let kind = asrEngineKind
             let locale = speechMode.sourceLocale
+            if kind == .cloudOpenAI {
+                ensureCloudASRKeyLoaded()
+            }
             Task {
-                if kind == .sherpaParaformer {
+                switch kind {
+                case .sherpaParaformer:
                     try? await sherpaEngine.warmUp(locale: locale)
-                } else {
+                case .appleFastStreaming, .appleDictation:
                     await appleSpeechEngine.setTranscriberKind(kind.appleTranscriberKind, warmLocale: locale)
+                case .cloudOpenAI:
+                    let key = await loadCloudASRKeyNow()
+                    await cloudEngine.updateCredentials(config: cloudASRConfig, apiKey: key)
+                    try? await cloudEngine.warmUp(locale: locale)
                 }
             }
         }
     }
+    @Published public var noiseMode: NoiseMode {
+        didSet {
+            defaults.set(noiseMode.rawValue, forKey: Keys.noiseMode)
+            if !isApplyingRemoteSync { pushSyncConfig() }
+            let targetMode = noiseMode
+            let enrolled = voiceprintEnrolled
+            Task {
+                if targetMode == .off {
+                    await speechDenoiser.unload()
+                } else if targetMode == .general || (targetMode == .personal && enrolled) {
+                    try? await speechDenoiser.prepareForSession(mode: targetMode)
+                }
+            }
+        }
+    }
+    @Published public private(set) var voiceprintEnrolled: Bool = false
+    @Published public private(set) var voiceprintDurationSeconds: Double = 0
+    @Published public private(set) var isRecordingVoiceprint: Bool = false
+    @Published public private(set) var voiceprintRecordProgress: Double = 0
+    @Published public private(set) var voiceprintRecordLevel: Float = 0
+    @Published public var voiceprintStatusMessage: String?
     @Published public private(set) var sherpaModelStatus: SherpaModelStatus = SherpaModelManager.shared.status()
+    @Published public private(set) var denoiserModelStatus: SherpaModelStatus = SherpaModelManager.shared.denoiserStatus(for: .personal)
 
     // MARK: - Transport & Connection State
     @Published public var wifiEnabled: Bool {
@@ -123,6 +153,28 @@ public final class AppState: ObservableObject {
             }
         }
     }
+    @Published public var cloudASRConfig: CloudASRConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(cloudASRConfig) {
+                defaults.set(data, forKey: Keys.cloudASRConfig)
+            }
+            let cfg = cloudASRConfig
+            let key = cloudASRAPIKey
+            Task { await cloudEngine.updateCredentials(config: cfg, apiKey: key) }
+        }
+    }
+    @Published public var cloudASRAPIKey: String {
+        didSet {
+            guard !isPopulatingCloudASRKeyFromKeychain else { return }
+            hasLoadedCloudASRKey = true
+            let keyToSave = cloudASRAPIKey
+            let cfg = cloudASRConfig
+            Task.detached(priority: .utility) {
+                _ = KeychainStore.saveASRAPIKey(keyToSave)
+            }
+            Task { await cloudEngine.updateCredentials(config: cfg, apiKey: keyToSave) }
+        }
+    }
     public let presetStore: PromptPresetStore
 
     // MARK: - History, Latency & Diagnostics
@@ -137,6 +189,9 @@ public final class AppState: ObservableObject {
     private let btServer = BluetoothRFCOMMServer()
     private let appleSpeechEngine: AppleSpeechEngine
     private let sherpaEngine = SherpaParaformerEngine()
+    private let cloudEngine = CloudASREngine()
+    private let speechDenoiser = SherpaSpeechDenoiser()
+    private let voiceprintRecorder = VoiceprintRecorder()
     private let translator = IncrementalTranslator()
     private let aiClient = OpenAICompatClient()
     private let textInjector = TextInjector()
@@ -144,7 +199,11 @@ public final class AppState: ObservableObject {
     private let pcmBridge = PCMPipelineBridge()
 
     private var activeASREngine: any ASREngine {
-        asrEngineKind == .sherpaParaformer ? sherpaEngine : appleSpeechEngine
+        switch asrEngineKind {
+        case .sherpaParaformer: return sherpaEngine
+        case .appleFastStreaming, .appleDictation: return appleSpeechEngine
+        case .cloudOpenAI: return cloudEngine
+        }
     }
 
     private var activeServer: (any TransportServer)? {
@@ -160,6 +219,9 @@ public final class AppState: ObservableObject {
     private var hasLoadedAPIKey = false
     private var isLoadingAPIKey = false
     private var isPopulatingAPIKeyFromKeychain = false
+    private var hasLoadedCloudASRKey = false
+    private var isLoadingCloudASRKey = false
+    private var isPopulatingCloudASRKeyFromKeychain = false
     private var sessionStartTimeNs: UInt64 = 0
     private var asrReadyNs: UInt64 = 0
     private var lastLatencyMs: Int = 0
@@ -171,6 +233,8 @@ public final class AppState: ObservableObject {
     private var currentSessionLiveInject: Bool = true
     private var currentSessionAIEnabled: Bool = false
     private var currentSessionMode: SpeechMode = .zhToZh
+    private var currentSessionNoiseMode: NoiseMode = .off
+    private var currentSessionEngineKind: ASREngineKind = .sherpaParaformer
     private var currentSessionEngine: (any ASREngine)?
 
     private var audioSessionTask: Task<Void, Never>?
@@ -188,11 +252,13 @@ public final class AppState: ObservableObject {
         static let liveInject = "SpeakToText.liveInject"
         static let aiEnabled = "SpeakToText.aiEnabled"
         static let asrEngineKind = "SpeakToText.asrEngineKind"
+        static let noiseMode = "SpeakToText.noiseMode"
         static let legacyTranscriberKind = "SpeakToText.transcriberKind"
         static let wifiEnabled = "SpeakToText.wifiEnabled"
         static let btEnabled = "SpeakToText.btEnabled"
         static let pairingToken = "SpeakToText.pairingToken"
         static let aiConfig = "SpeakToText.aiConfig"
+        static let cloudASRConfig = "SpeakToText.cloudASRConfig"
         static let history = "SpeakToText.history"
     }
 
@@ -200,6 +266,7 @@ public final class AppState: ObservableObject {
         self.defaults = defaults
         let savedMode = defaults.string(forKey: Keys.speechMode).flatMap(SpeechMode.init(rawValue:)) ?? .zhToZh
         let initialSherpaStatus = SherpaModelManager.shared.status()
+        let initialDenoiserStatus = SherpaModelManager.shared.denoiserStatus(for: .personal)
         let savedEngine: ASREngineKind
         if let raw = defaults.string(forKey: Keys.asrEngineKind), let parsed = ASREngineKind(rawValue: raw) {
             savedEngine = parsed
@@ -211,9 +278,16 @@ public final class AppState: ObservableObject {
         } else {
             savedEngine = .appleFastStreaming
         }
+        let savedNoiseMode = defaults.string(forKey: Keys.noiseMode).flatMap(NoiseMode.init(rawValue:)) ?? .off
+        let vpValidation = VoiceprintRecorder.validateVoiceprintWAV(at: SherpaModelManager.shared.voiceprintURL)
+
         self.speechMode = savedMode
         self.asrEngineKind = savedEngine
+        self.noiseMode = savedNoiseMode
+        self.voiceprintEnrolled = vpValidation.valid
+        self.voiceprintDurationSeconds = vpValidation.durationSeconds
         self.sherpaModelStatus = initialSherpaStatus
+        self.denoiserModelStatus = initialDenoiserStatus
         self.appleSpeechEngine = AppleSpeechEngine(transcriberKind: savedEngine.appleTranscriberKind)
         self.liveInject = defaults.object(forKey: Keys.liveInject) as? Bool ?? true
         self.aiEnabled = defaults.object(forKey: Keys.aiEnabled) as? Bool ?? false
@@ -227,7 +301,14 @@ public final class AppState: ObservableObject {
         } else {
             self.aiConfig = OpenAICompatConfig()
         }
+        if let cloudData = defaults.data(forKey: Keys.cloudASRConfig),
+           let decodedCloud = try? JSONDecoder().decode(CloudASRConfig.self, from: cloudData) {
+            self.cloudASRConfig = decodedCloud
+        } else {
+            self.cloudASRConfig = CloudASRConfig()
+        }
         self.apiKey = ""
+        self.cloudASRAPIKey = ""
         self.presetStore = PromptPresetStore(userDefaults: defaults)
 
         if let histData = defaults.data(forKey: Keys.history),
@@ -260,15 +341,23 @@ public final class AppState: ObservableObject {
         let shouldPreloadAPIKey = self.aiEnabled
         let engineKind = self.asrEngineKind
         let locale = self.speechMode.sourceLocale
+        let initialNoise = self.noiseMode
+        let enrolled = self.voiceprintEnrolled
         Task {
             await refreshDiagnostics()
             if shouldPreloadAPIKey {
                 ensureAPIKeyLoaded()
             }
-            if engineKind == .sherpaParaformer {
+            if engineKind == .cloudOpenAI {
+                let key = await loadCloudASRKeyNow()
+                await cloudEngine.updateCredentials(config: cloudASRConfig, apiKey: key)
+            } else if engineKind == .sherpaParaformer {
                 try? await sherpaEngine.warmUp(locale: locale)
             } else {
                 try? await appleSpeechEngine.warmUp(locale: locale)
+            }
+            if initialNoise == .general || (initialNoise == .personal && enrolled) {
+                try? await speechDenoiser.prepareForSession(mode: initialNoise)
             }
         }
     }
@@ -290,7 +379,89 @@ public final class AppState: ObservableObject {
 
     public func refreshDiagnostics() async {
         sherpaModelStatus = SherpaModelManager.shared.status()
+        denoiserModelStatus = SherpaModelManager.shared.denoiserStatus(for: .personal)
+        refreshVoiceprintStatus(pushSyncIfChanged: false)
         diagnostics = await PermissionChecker.collectDiagnostics()
+    }
+
+    public func refreshVoiceprintStatus(pushSyncIfChanged: Bool = true) {
+        let validation = VoiceprintRecorder.validateVoiceprintWAV(at: SherpaModelManager.shared.voiceprintURL)
+        let changed = (voiceprintEnrolled != validation.valid)
+        voiceprintEnrolled = validation.valid
+        voiceprintDurationSeconds = validation.durationSeconds
+        if changed && pushSyncIfChanged {
+            pushSyncConfig()
+        }
+    }
+
+    public func startVoiceprintRecording() {
+        guard !isRecordingVoiceprint else { return }
+        isRecordingVoiceprint = true
+        voiceprintRecordProgress = 0
+        voiceprintRecordLevel = 0
+        voiceprintStatusMessage = "请用正常语速连续朗读 4 秒（如：今天天气不错，我正在录制个人声纹样本）…"
+
+        let destination = SherpaModelManager.shared.voiceprintURL
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let recordedSeconds = try await self.voiceprintRecorder.recordVoiceprint(
+                    to: destination,
+                    durationSeconds: VoiceprintRecorder.defaultRecordDurationSeconds
+                ) { [weak self] progress, level in
+                    Task { @MainActor [weak self] in
+                        self?.voiceprintRecordProgress = progress
+                        self?.voiceprintRecordLevel = level
+                    }
+                }
+                self.isRecordingVoiceprint = false
+                self.voiceprintRecordProgress = 1.0
+                self.voiceprintRecordLevel = 0
+                self.refreshVoiceprintStatus(pushSyncIfChanged: true)
+                self.voiceprintStatusMessage = String(format: "✓ 声纹录入成功（%.1fs），已自动启用本地声纹验证", recordedSeconds)
+                await self.refreshDiagnostics()
+                if self.noiseMode == .personal {
+                    try? await self.speechDenoiser.prepareForSession(mode: .personal)
+                }
+            } catch {
+                self.isRecordingVoiceprint = false
+                self.voiceprintRecordProgress = 0
+                self.voiceprintRecordLevel = 0
+                self.voiceprintStatusMessage = "✕ \(error.localizedDescription)"
+                await self.refreshDiagnostics()
+            }
+        }
+    }
+
+    public func deleteVoiceprint() {
+        _ = VoiceprintRecorder.deleteVoiceprint(at: SherpaModelManager.shared.voiceprintURL)
+        refreshVoiceprintStatus(pushSyncIfChanged: true)
+        voiceprintStatusMessage = "已删除本地声纹样本"
+        Task {
+            if noiseMode == .personal {
+                await speechDenoiser.unload()
+            }
+            await refreshDiagnostics()
+        }
+    }
+
+    public func downloadDenoiserModels() {
+        Task {
+            do {
+                try await SherpaModelManager.shared.downloadDenoiserModels { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        self?.denoiserModelStatus = .downloading(stage: stage)
+                    }
+                }
+                await refreshDiagnostics()
+                if noiseMode != .off {
+                    try? await speechDenoiser.prepareForSession(mode: noiseMode)
+                }
+            } catch {
+                denoiserModelStatus = SherpaModelManager.shared.denoiserStatus(for: .personal)
+                lastTransportError = error.localizedDescription
+            }
+        }
     }
 
     public func openSherpaModelsDirectory() {
@@ -417,6 +588,55 @@ public final class AppState: ObservableObject {
     public func testAIConnection() async throws -> OpenAITestResult {
         let resolvedKey = await loadAPIKeyNow()
         return try await aiClient.testConnection(config: aiConfig, apiKey: resolvedKey)
+    }
+
+    public func ensureCloudASRKeyLoaded() {
+        guard !hasLoadedCloudASRKey && !isLoadingCloudASRKey else { return }
+        isLoadingCloudASRKey = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = KeychainStore.loadASRAPIKey()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isLoadingCloudASRKey = false
+                self.hasLoadedCloudASRKey = true
+                if self.cloudASRAPIKey.isEmpty && !loaded.isEmpty {
+                    self.isPopulatingCloudASRKeyFromKeychain = true
+                    self.cloudASRAPIKey = loaded
+                    self.isPopulatingCloudASRKeyFromKeychain = false
+                }
+            }
+        }
+    }
+
+    public func loadCloudASRKeyNow() async -> String {
+        if hasLoadedCloudASRKey || !cloudASRAPIKey.isEmpty {
+            return cloudASRAPIKey
+        }
+        let loaded = await Task.detached(priority: .userInitiated) {
+            KeychainStore.loadASRAPIKey()
+        }.value
+        hasLoadedCloudASRKey = true
+        if cloudASRAPIKey.isEmpty && !loaded.isEmpty {
+            isPopulatingCloudASRKeyFromKeychain = true
+            cloudASRAPIKey = loaded
+            isPopulatingCloudASRKeyFromKeychain = false
+        }
+        return cloudASRAPIKey
+    }
+
+    public func copyAIConfigToCloudASR() async {
+        cloudASRConfig.baseURL = aiConfig.baseURL
+        cloudASRConfig.timeoutSeconds = max(3, Int(aiConfig.timeoutSeconds.rounded()))
+        let existingAIKey = await loadAPIKeyNow()
+        if !existingAIKey.isEmpty {
+            cloudASRAPIKey = existingAIKey
+        }
+        await cloudEngine.updateCredentials(config: cloudASRConfig, apiKey: cloudASRAPIKey)
+    }
+
+    public func testCloudASRConnection() async throws -> (endpointURL: String, latencyMs: Int, previewText: String) {
+        let resolvedKey = await loadCloudASRKeyNow()
+        return try await CloudASREngine.testConnection(config: cloudASRConfig, apiKey: resolvedKey)
     }
 
     // MARK: - Transport Management
@@ -590,7 +810,8 @@ public final class AppState: ObservableObject {
         }
 
         activeTransport = transport
-        connectedDeviceName = auth?.device.isEmpty == false ? auth?.device : (transport == .wifi ? "Android (Wi-Fi)" : "Android (蓝牙)")
+        let fallbackName = transport == .wifi ? "手机 (Wi-Fi)" : "手机 (蓝牙)"
+        connectedDeviceName = auth?.device.isEmpty == false ? auth?.device : fallbackName
         rttMs = nil
 
         let authOK = AuthOKPayload(
@@ -598,7 +819,9 @@ public final class AppState: ObservableObject {
             liveInject: liveInject,
             aiEnabled: aiEnabled,
             activePresetId: presetStore.activePresetId,
-            presets: presetStore.presets.map(\.summary)
+            presets: presetStore.presets.map(\.summary),
+            noiseMode: noiseMode.rawValue,
+            voiceprintEnrolled: voiceprintEnrolled
         )
         server(for: transport).sendJSON(type: .authOK, value: authOK)
         startHeartbeatMonitor(for: transport)
@@ -624,6 +847,9 @@ public final class AppState: ObservableObject {
            presetStore.presets.contains(where: { $0.id == presetId }) {
             presetStore.activePresetId = presetId
         }
+        if let noiseRaw = sync.noiseMode, let parsedNoise = NoiseMode(rawValue: noiseRaw) {
+            noiseMode = parsedNoise
+        }
     }
 
     public func pushSyncConfig(includePresets: Bool = false) {
@@ -633,7 +859,9 @@ public final class AppState: ObservableObject {
             liveInject: liveInject,
             aiEnabled: aiEnabled,
             activePresetId: presetStore.activePresetId,
-            presets: includePresets ? presetStore.presets.map(\.summary) : nil
+            presets: includePresets ? presetStore.presets.map(\.summary) : nil,
+            noiseMode: noiseMode.rawValue,
+            voiceprintEnrolled: voiceprintEnrolled
         )
         server.sendJSON(type: .syncConfig, value: payload)
     }
@@ -652,11 +880,13 @@ public final class AppState: ObservableObject {
             currentSessionLiveInject = start.liveInject
             currentSessionAIEnabled = start.aiEnabled
             currentSessionPresetId = start.presetId ?? presetStore.activePresetId
+            currentSessionNoiseMode = start.noiseMode.flatMap(NoiseMode.init(rawValue:)) ?? noiseMode
         } else {
             currentSessionMode = speechMode
             currentSessionLiveInject = liveInject
             currentSessionAIEnabled = aiEnabled
             currentSessionPresetId = presetStore.activePresetId
+            currentSessionNoiseMode = noiseMode
         }
 
         let startNs = DispatchTime.now().uptimeNanoseconds
@@ -673,7 +903,7 @@ public final class AppState: ObservableObject {
 
         if currentSessionMode.requiresTranslation {
             hudState = .listeningBilingual(sourceText: "正在聆听…", translatedText: "")
-        } else if currentSessionAIEnabled || !currentSessionLiveInject {
+        } else if currentSessionAIEnabled || !currentSessionLiveInject || asrEngineKind == .cloudOpenAI {
             hudState = .listeningPreview(sourceText: "")
         } else {
             hudState = .listeningCompact
@@ -685,13 +915,27 @@ public final class AppState: ObservableObject {
         asrReadyNs = boundStartNs
 
         let mode = currentSessionMode
+        let sessionNoiseMode = currentSessionNoiseMode
+        let engineKind = asrEngineKind
         let engine = activeASREngine
+        currentSessionEngineKind = engineKind
         currentSessionEngine = engine
+        let cloudConfigSnapshot = cloudASRConfig
+        let speechDenoiser = self.speechDenoiser
+        let cloudEngineRef = self.cloudEngine
+
         audioSessionTask = Task { [weak self] in
             guard let self else { return }
             await self.translator.reset()
             do {
                 try Task.checkCancellation()
+                try await speechDenoiser.prepareForSession(mode: sessionNoiseMode)
+
+                if engineKind == .cloudOpenAI {
+                    let resolvedKey = await self.loadCloudASRKeyNow()
+                    await cloudEngineRef.updateCredentials(config: cloudConfigSnapshot, apiKey: resolvedKey)
+                }
+
                 try await engine.startSession(locale: mode.sourceLocale) { [weak self] partial in
                     guard let self else { return }
                     let hasNonEmptyText = !partial.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -704,17 +948,51 @@ public final class AppState: ObservableObject {
 
                 for await chunk in stream {
                     if Task.isCancelled { break }
-                    await engine.feedPCM16(chunk)
+                    if sessionNoiseMode == .off {
+                        await engine.feedPCM16(chunk)
+                    } else {
+                        let denoised = await speechDenoiser.processPCM16(chunk)
+                        if !denoised.pcm16.isEmpty {
+                            let gated: Data
+                            if sessionNoiseMode == .personal
+                                && engineKind != .sherpaParaformer
+                                && denoised.denoisedRMS < SherpaSpeechDenoiser.personalEnergyGateThreshold {
+                                gated = SherpaSpeechDenoiser.silentPCM16(byteCount: denoised.pcm16.count)
+                            } else {
+                                gated = denoised.pcm16
+                            }
+                            await engine.feedPCM16(gated)
+                        }
+                    }
+                }
+
+                if !Task.isCancelled && sessionNoiseMode != .off {
+                    let tail = await speechDenoiser.flush()
+                    if !tail.isEmpty {
+                        let tailRMS = SherpaSpeechDenoiser.pcm16RMS(tail)
+                        let gatedTail: Data
+                        if sessionNoiseMode == .personal
+                            && engineKind != .sherpaParaformer
+                            && tailRMS < SherpaSpeechDenoiser.personalEnergyGateThreshold {
+                            gatedTail = SherpaSpeechDenoiser.silentPCM16(byteCount: tail.count)
+                        } else {
+                            gatedTail = tail
+                        }
+                        await engine.feedPCM16(gatedTail)
+                    }
                 }
             } catch is CancellationError {
+                await speechDenoiser.reset()
                 await engine.cancelSession()
             } catch {
+                await speechDenoiser.reset()
                 self.isRecordingSession = false
                 self.pcmBridge.endInputStream()
-                self.hudState = .hidden
+                let code = (error is SpeechDenoiserError) ? "VOICEPRINT_REQUIRED" : "ASR_UNAVAILABLE"
+                self.showDoneHUD(title: "无法启动识别", subtitle: error.localizedDescription)
                 self.activeServer?.sendJSON(
                     type: .error,
-                    value: ErrorPayload(code: "ASR_UNAVAILABLE", message: error.localizedDescription)
+                    value: ErrorPayload(code: code, message: error.localizedDescription)
                 )
             }
         }
@@ -794,6 +1072,7 @@ public final class AppState: ObservableObject {
         audioLevel = 0
         let engine = currentSessionEngine ?? activeASREngine
         currentSessionEngine = nil
+        await speechDenoiser.reset()
         await engine.cancelSession()
         textInjector.cancelSession()
         dismissHUD()
@@ -817,6 +1096,12 @@ public final class AppState: ObservableObject {
             let engineFinal = try await engine.finishSession()
             finalizedRaw = engineFinal.isEmpty ? currentRawText : engineFinal
         } catch {
+            if currentRawText.isEmpty {
+                let msg = error.localizedDescription
+                activeServer?.sendJSON(type: .error, value: ErrorPayload(code: "ASR_FAILED", message: msg))
+                showDoneHUD(title: "识别失败", subtitle: msg)
+                return
+            }
             finalizedRaw = currentRawText
         }
         let finalizeDoneNs = DispatchTime.now().uptimeNanoseconds

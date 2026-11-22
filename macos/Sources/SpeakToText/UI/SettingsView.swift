@@ -190,21 +190,84 @@ private struct ConsoleOverviewTab: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("端侧识别引擎")
+                                Text("语音识别引擎")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Text(appState.asrEngineKind == .sherpaParaformer ? "Silero VAD + Paraformer int8 + 标点" : "Standby 热待命常驻")
+                                Text(engineStatusSubtitle)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(appState.asrEngineKind == .cloudOpenAI ? .cyan : .green)
                             }
-                            Picker("端侧识别引擎", selection: $appState.asrEngineKind) {
+                            Picker("语音识别引擎", selection: $appState.asrEngineKind) {
                                 ForEach(ASREngineKind.allCases) { kind in
-                                    Text(kind.displayName).tag(kind)
+                                    Text(kind.shortName).tag(kind)
                                 }
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
+                        }
+
+                        Divider()
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("降噪与本人声纹锁")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(noiseStatusSubtitle)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(noiseStatusColor)
+                            }
+
+                            Picker("降噪与本人声纹锁", selection: $appState.noiseMode) {
+                                ForEach(NoiseMode.allCases) { mode in
+                                    Text(mode.displayName).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+
+                            if appState.noiseMode == .personal || appState.isRecordingVoiceprint || appState.voiceprintEnrolled {
+                                HStack(spacing: 8) {
+                                    if appState.isRecordingVoiceprint {
+                                        ProgressView(value: appState.voiceprintRecordProgress)
+                                            .frame(width: 140)
+                                        Text(String(format: "录制中 %.1fs / 4.0s", appState.voiceprintRecordProgress * VoiceprintRecorder.defaultRecordDurationSeconds))
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(.orange)
+                                    } else {
+                                        Button(appState.voiceprintEnrolled ? "重录 4s 声纹" : "录制 4s 本人声纹") {
+                                            appState.startVoiceprintRecording()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+
+                                        if appState.voiceprintEnrolled {
+                                            Button("删除声纹", role: .destructive) {
+                                                appState.deleteVoiceprint()
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                        }
+
+                                        if !appState.denoiserModelStatus.isInstalled {
+                                            Button("下载降噪模型") {
+                                                appState.downloadDenoiserModels()
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                        }
+                                    }
+                                    Spacer()
+                                    if let msg = appState.voiceprintStatusMessage {
+                                        Text(msg)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(msg.hasPrefix("✕") ? .red : .secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
                         }
 
                         Divider()
@@ -341,7 +404,43 @@ private struct ConsoleOverviewTab: View {
         if let name = appState.connectedDeviceName, appState.activeTransport != nil {
             return "已连接设备：\(name)"
         }
-        return "Wi-Fi TCP 与经典蓝牙 RFCOMM 监听已就绪，请在 Android 端发起连接"
+        return "Wi-Fi TCP 与经典蓝牙 RFCOMM 监听已就绪，请在手机端发起连接"
+    }
+
+    private var engineStatusSubtitle: String {
+        switch appState.asrEngineKind {
+        case .sherpaParaformer:
+            return "Silero VAD + Paraformer int8 + 标点"
+        case .appleFastStreaming, .appleDictation:
+            return "Standby 热待命常驻"
+        case .cloudOpenAI:
+            return "OpenAI /audio/transcriptions · \(appState.cloudASRConfig.triggerMode.displayName)"
+        }
+    }
+
+    private var noiseStatusSubtitle: String {
+        switch appState.noiseMode {
+        case .off:
+            return "安静直通 · 零额外延迟"
+        case .general:
+            return appState.denoiserModelStatus.isInstalled ? "GTCRN 通用实时降噪" : "需下载 GTCRN 模型"
+        case .personal:
+            if !appState.voiceprintEnrolled {
+                return "需先录制 ≥3.0s 本人声纹"
+            }
+            return String(format: "VoxLock 本人声纹已锁定 (%.1fs)", appState.voiceprintDurationSeconds)
+        }
+    }
+
+    private var noiseStatusColor: Color {
+        switch appState.noiseMode {
+        case .off:
+            return .secondary
+        case .general:
+            return appState.denoiserModelStatus.isInstalled ? .green : .orange
+        case .personal:
+            return (appState.voiceprintEnrolled && appState.denoiserModelStatus.isInstalled) ? .green : .orange
+        }
     }
 
     private var statusBadgeText: String {
@@ -531,6 +630,19 @@ private struct ConnectionPermissionsTab: View {
                         }
                         Divider()
                         diagnosticRow(
+                            title: "麦克风 (Microphone · 仅用于录制声纹)",
+                            subtitle: "录制 4 秒本人声纹样本供 VoxLock 说话人隔离使用（日常语音仍来自手机麦克风）",
+                            state: appState.diagnostics.microphone,
+                            actionTitle: "前往设置"
+                        ) {
+                            Task {
+                                _ = await VoiceprintRecorder.ensureMicrophonePermission()
+                                await appState.refreshDiagnostics()
+                                PermissionChecker.openMicrophoneSettings()
+                            }
+                        }
+                        Divider()
+                        diagnosticRow(
                             title: "蓝牙 (Bluetooth)",
                             subtitle: "用于经典蓝牙 RFCOMM 频道监听与手机直连",
                             state: appState.diagnostics.bluetooth,
@@ -584,6 +696,70 @@ private struct ConnectionPermissionsTab: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                        }
+                        .padding(12)
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("本地降噪与本人声纹锁模型 (GTCRN + VoxLock)")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("gtcrn_simple.onnx (0.5MB) + voxlock_enroll/chunk_int8 (~76MB)，本地推理零上传")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(appState.denoiserModelStatus.label)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(pillColor(appState.diagnostics.denoiserModels).opacity(0.14), in: Capsule())
+                                .foregroundStyle(pillColor(appState.diagnostics.denoiserModels))
+                            if !appState.denoiserModelStatus.isInstalled {
+                                Button("下载模型") {
+                                    appState.downloadDenoiserModels()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(12)
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("个人声纹样本 (16kHz / 16-bit WAV)")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(
+                                    appState.voiceprintEnrolled
+                                        ? String(format: "已录入 %.1fs 声纹样本，可用于「仅限本人」降噪与旁人屏蔽", appState.voiceprintDurationSeconds)
+                                        : "未录入声纹。至少需 3.0 秒本人朗读样本方可开启「仅限本人」模式"
+                                )
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                if appState.isRecordingVoiceprint {
+                                    ProgressView(value: appState.voiceprintRecordProgress)
+                                        .padding(.top, 4)
+                                }
+                            }
+                            Spacer()
+                            Text(appState.voiceprintEnrolled ? "已录入" : "未录入")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background((appState.voiceprintEnrolled ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+                                .foregroundStyle(appState.voiceprintEnrolled ? Color.green : Color.orange)
+                            Button(appState.isRecordingVoiceprint ? "录制中…" : (appState.voiceprintEnrolled ? "重录 4 秒" : "录制 4 秒声纹")) {
+                                appState.startVoiceprintRecording()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(appState.isRecordingVoiceprint)
+                            if appState.voiceprintEnrolled && !appState.isRecordingVoiceprint {
+                                Button("删除", role: .destructive) {
+                                    appState.deleteVoiceprint()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                         }
                         .padding(12)
                     }
@@ -655,6 +831,11 @@ private struct AIManualInterfaceTab: View {
     @State private var isTesting = false
     @State private var testStatusText: String?
     @State private var testStatusSuccess = false
+
+    @State private var showCloudASRKey = false
+    @State private var isTestingASR = false
+    @State private var asrTestStatusText: String?
+    @State private var asrTestStatusSuccess = false
 
     private var extraJSONValidation: (valid: Bool, message: String) {
         let raw = appState.aiConfig.extraJSONString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -822,11 +1003,164 @@ private struct AIManualInterfaceTab: View {
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
                         .textSelection(.enabled)
                 }
+
+                Divider()
+                    .padding(.vertical, 6)
+
+                // MARK: - Pure Manual OpenAI-Compatible Cloud ASR (/v1/audio/transcriptions)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("云端 OpenAI 兼容 ASR（第 4 识别引擎）")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("纯手动配置任意 /v1/audio/transcriptions 兼容接口，需在控制台切换识别引擎为「云端 ASR」生效")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("一键复制 AI 接口配置") {
+                            Task { await appState.copyAIConfigToCloudASR() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("ASR Base URL")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("自动规范化 /audio/transcriptions")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        TextField("https://your-asr-endpoint.example/v1", text: $appState.cloudASRConfig.baseURL)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13, design: .monospaced))
+                    }
+
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("ASR API Key（独立钥匙串槽位）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Group {
+                                    if showCloudASRKey {
+                                        TextField("输入 ASR API Key（本地服务可留空）", text: $appState.cloudASRAPIKey)
+                                    } else {
+                                        SecureField("输入 ASR API Key（本地服务可留空）", text: $appState.cloudASRAPIKey)
+                                    }
+                                }
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+
+                                Button(showCloudASRKey ? "隐藏" : "显示") {
+                                    showCloudASRKey.toggle()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("ASR Model 名称")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("whisper-1", text: $appState.cloudASRConfig.model)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+                        }
+                    }
+
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Language（可选，留空自动按模式）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("zh / en / 留空自动", text: $appState.cloudASRConfig.language)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Prompt 热词提示（可选）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("专有名词、上下文或标点风格提示", text: $appState.cloudASRConfig.prompt)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13))
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Timeout（秒）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("15", value: $appState.cloudASRConfig.timeoutSeconds, format: .number)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+                                .frame(width: 90)
+                        }
+                    }
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("云端发送触发策略")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Picker("云端发送触发策略", selection: $appState.cloudASRConfig.triggerMode) {
+                                ForEach(CloudASRTriggerMode.allCases) { mode in
+                                    Text(mode.displayName).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 280)
+                        }
+
+                        Spacer()
+
+                        Button(isTestingASR ? "测试中…" : "测试 ASR 连接") {
+                            runCloudASRConnectionTest()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isTestingASR)
+                    }
+
+                    if let asrResult = asrTestStatusText {
+                        Text(asrResult)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(asrTestStatusSuccess ? Color.green : Color.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
+                            .textSelection(.enabled)
+                    }
+                }
             }
             .padding(20)
         }
         .onAppear {
             appState.ensureAPIKeyLoaded()
+            appState.ensureCloudASRKeyLoaded()
+        }
+    }
+
+    private func runCloudASRConnectionTest() {
+        isTestingASR = true
+        asrTestStatusText = nil
+        Task {
+            do {
+                let res = try await appState.testCloudASRConnection()
+                asrTestStatusSuccess = true
+                asrTestStatusText = "✓ ASR 连接成功 · 耗时 \(res.latencyMs)ms\nPOST \(res.endpointURL)\n返回：「\(res.previewText)」"
+            } catch {
+                asrTestStatusSuccess = false
+                asrTestStatusText = "✕ ASR 连接失败：\(error.localizedDescription)"
+            }
+            isTestingASR = false
         }
     }
 

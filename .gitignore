@@ -1,14 +1,29 @@
-# macOS / SwiftPM / Xcode
+# macOS / iOS / SwiftPM / Xcode
 .DS_Store
+.build/
 macos/.build/
 macos/build/
 macos/Vendor/
+ios/build/
+ios/DerivedData/
+*.ipa
 .swiftpm/
 *.xcodeproj/
 *.xcworkspace/
 xcuserdata/
 *.dSYM/
 *.dSYM
+
+# Python / Windows & Linux Desktop
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+desktop/build/
+desktop/dist/
+*.egg-info/
+*.spec
 
 # Android / Gradle / JetBrains
 android/.gradle/

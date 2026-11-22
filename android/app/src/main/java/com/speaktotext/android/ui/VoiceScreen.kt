@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.speaktotext.android.protocol.NoiseMode
 import com.speaktotext.android.protocol.SpeechMode
 import com.speaktotext.android.transport.ConnectionState
 import com.speaktotext.android.transport.TransportType
@@ -78,6 +79,7 @@ fun VoiceScreen(
     onSwitchDevice: () -> Unit,
     onReconnect: () -> Unit,
     onSelectSpeechMode: (SpeechMode) -> Unit,
+    onSelectNoiseMode: (NoiseMode) -> Unit,
     onToggleAi: () -> Unit,
     onSelectPreset: (String) -> Unit,
     onSelectTalkMode: (TalkMode) -> Unit,
@@ -140,6 +142,31 @@ fun VoiceScreen(
                 onSelect = onSelectSpeechMode,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 3-in-1 Noise Suppression / Voiceprint Mode Selector
+            SegmentedControl(
+                options = NoiseMode.entries,
+                selected = state.noiseMode,
+                labelOf = { it.label },
+                onSelect = onSelectNoiseMode,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (state.noiseMode == NoiseMode.PERSONAL && !state.voiceprintEnrolled) {
+                Surface(
+                    color = semantic.amberSoft,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "请先在电脑端录 4 秒本人声纹",
+                        color = semantic.amberText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
 
             // AI Preset Horizontal Scroll Chips
             LazyRow(

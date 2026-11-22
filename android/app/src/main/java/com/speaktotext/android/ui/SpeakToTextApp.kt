@@ -139,6 +139,7 @@ fun SpeakToTextApp(viewModel: MainViewModel) {
                 onSwitchDevice = { viewModel.setCurrentPage(AppPage.CONNECT) },
                 onReconnect = { viewModel.reconnect() },
                 onSelectSpeechMode = { viewModel.selectSpeechMode(it) },
+                onSelectNoiseMode = { viewModel.selectNoiseMode(it) },
                 onToggleAi = { viewModel.toggleAiEnabled() },
                 onSelectPreset = { viewModel.selectPreset(it) },
                 onSelectTalkMode = { viewModel.setTalkMode(it) },

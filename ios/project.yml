@@ -1,0 +1,42 @@
+name: SpeakToTextiOS
+options:
+  bundleIdPrefix: com.speaktotext
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  SpeakToTextiOSCore:
+    path: SpeakToTextiOSCore
+targets:
+  SpeakToTextiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: SpeakToTextiOSApp
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.speaktotext.ios
+        PRODUCT_NAME: SpeakToText
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: SpeakToTextiOSApp/Info.plist
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+    dependencies:
+      - package: SpeakToTextiOSCore
+        product: SpeakToTextiOSCore
+schemes:
+  SpeakToTextiOS:
+    build:
+      targets:
+        SpeakToTextiOS: all
+    run:
+      config: Debug
+    archive:
+      config: Release

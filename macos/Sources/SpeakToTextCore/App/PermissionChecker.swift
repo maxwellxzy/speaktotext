@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreBluetooth
 import Foundation
 import Speech
@@ -25,10 +26,12 @@ public enum PermissionState: Sendable, Equatable {
 public struct SystemDiagnostics: Sendable, Equatable {
     public var accessibility: PermissionState = .notDetermined
     public var speechRecognition: PermissionState = .notDetermined
+    public var microphone: PermissionState = .notDetermined
     public var bluetooth: PermissionState = .notDetermined
     public var localNetwork: PermissionState = .granted
     public var translationPack: PermissionState = .notDetermined
     public var sherpaModels: PermissionState = .notDetermined
+    public var denoiserModels: PermissionState = .notDetermined
 
     public init() {}
 }
@@ -48,6 +51,17 @@ public enum PermissionChecker {
             diag.speechRecognition = .notDetermined
         @unknown default:
             diag.speechRecognition = .notDetermined
+        }
+
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            diag.microphone = .granted
+        case .denied, .restricted:
+            diag.microphone = .denied
+        case .notDetermined:
+            diag.microphone = .notDetermined
+        @unknown default:
+            diag.microphone = .notDetermined
         }
 
         switch CBManager.authorization {
@@ -85,7 +99,22 @@ public enum PermissionChecker {
             diag.sherpaModels = .downloading
         }
 
+        switch SherpaModelManager.shared.denoiserStatus(for: .personal) {
+        case .installed:
+            diag.denoiserModels = .granted
+        case .missing:
+            diag.denoiserModels = .notDetermined
+        case .downloading:
+            diag.denoiserModels = .downloading
+        }
+
         return diag
+    }
+
+    public static func openMicrophoneSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     public static func openAccessibilitySettings() {

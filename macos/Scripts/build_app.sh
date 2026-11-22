@@ -107,6 +107,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>SpeakToText 需要使用麦克风录制 4 秒本人声纹样本，用于「仅限本人」抗旁人干扰说话人提取。</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>SpeakToText 需要使用端侧语音识别将手机实时传输的音频转为文字。</string>
   <key>NSBluetoothAlwaysUsageDescription</key>

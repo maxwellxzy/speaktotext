@@ -47,6 +47,7 @@ public final class WiFiTCPServer: TransportServer {
 
         let params = NWParameters(tls: nil, tcp: tcpOptions)
         params.allowLocalEndpointReuse = true
+        params.includePeerToPeer = true
         params.serviceClass = .interactiveVoice
 
         let nwPort = NWEndpoint.Port(rawValue: port) ?? NWEndpoint.Port(rawValue: ProtocolConstants.defaultTCPPort)!

@@ -73,19 +73,25 @@ public struct AuthOKPayload: Codable, Sendable, Equatable {
     public let aiEnabled: Bool
     public let activePresetId: String
     public let presets: [PresetSummary]
+    public let noiseMode: String?
+    public let voiceprintEnrolled: Bool?
 
     public init(
         speechMode: String,
         liveInject: Bool,
         aiEnabled: Bool,
         activePresetId: String,
-        presets: [PresetSummary]
+        presets: [PresetSummary],
+        noiseMode: String? = nil,
+        voiceprintEnrolled: Bool? = nil
     ) {
         self.speechMode = speechMode
         self.liveInject = liveInject
         self.aiEnabled = aiEnabled
         self.activePresetId = activePresetId
         self.presets = presets
+        self.noiseMode = noiseMode
+        self.voiceprintEnrolled = voiceprintEnrolled
     }
 }
 
@@ -97,6 +103,7 @@ public struct AudioStartPayload: Codable, Sendable, Equatable {
     public let liveInject: Bool
     public let aiEnabled: Bool
     public let presetId: String?
+    public let noiseMode: String?
 
     public init(
         sampleRate: Int = 16000,
@@ -105,7 +112,8 @@ public struct AudioStartPayload: Codable, Sendable, Equatable {
         speechMode: String,
         liveInject: Bool,
         aiEnabled: Bool,
-        presetId: String?
+        presetId: String?,
+        noiseMode: String? = nil
     ) {
         self.sampleRate = sampleRate
         self.channels = channels
@@ -114,6 +122,7 @@ public struct AudioStartPayload: Codable, Sendable, Equatable {
         self.liveInject = liveInject
         self.aiEnabled = aiEnabled
         self.presetId = presetId
+        self.noiseMode = noiseMode
     }
 }
 
@@ -173,19 +182,25 @@ public struct SyncConfigPayload: Codable, Sendable, Equatable {
     public let aiEnabled: Bool?
     public let activePresetId: String?
     public let presets: [PresetSummary]?
+    public let noiseMode: String?
+    public let voiceprintEnrolled: Bool?
 
     public init(
         speechMode: String? = nil,
         liveInject: Bool? = nil,
         aiEnabled: Bool? = nil,
         activePresetId: String? = nil,
-        presets: [PresetSummary]? = nil
+        presets: [PresetSummary]? = nil,
+        noiseMode: String? = nil,
+        voiceprintEnrolled: Bool? = nil
     ) {
         self.speechMode = speechMode
         self.liveInject = liveInject
         self.aiEnabled = aiEnabled
         self.activePresetId = activePresetId
         self.presets = presets
+        self.noiseMode = noiseMode
+        self.voiceprintEnrolled = voiceprintEnrolled
     }
 }
 

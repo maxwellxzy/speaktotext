@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.speaktotext.android.audio.LowLatencyAudioRecorder
 import com.speaktotext.android.protocol.MsgType
+import com.speaktotext.android.protocol.NoiseMode
 import com.speaktotext.android.protocol.PresetItem
 import com.speaktotext.android.protocol.ProtocolMessages
 import com.speaktotext.android.protocol.SpeechMode
@@ -58,6 +59,8 @@ data class MainUiState(
     val rttMs: Int? = null,
     val canReconnect: Boolean = false,
     val speechMode: SpeechMode = SpeechMode.ZH_TO_ZH,
+    val noiseMode: NoiseMode = NoiseMode.OFF,
+    val voiceprintEnrolled: Boolean = false,
     val liveInject: Boolean = true,
     val aiEnabled: Boolean = false,
     val activePresetId: String = "typo",
@@ -146,6 +149,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 speechMode = payload.speechMode,
+                                noiseMode = payload.noiseMode?.let { mode -> NoiseMode.fromWire(mode) } ?: it.noiseMode,
+                                voiceprintEnrolled = payload.voiceprintEnrolled ?: it.voiceprintEnrolled,
                                 liveInject = payload.liveInject,
                                 aiEnabled = payload.aiEnabled,
                                 activePresetId = payload.activePresetId,
@@ -160,6 +165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update { state ->
                             state.copy(
                                 speechMode = sync.speechMode ?: state.speechMode,
+                                noiseMode = sync.noiseMode?.let { mode -> NoiseMode.fromWire(mode) } ?: state.noiseMode,
+                                voiceprintEnrolled = sync.voiceprintEnrolled ?: state.voiceprintEnrolled,
                                 liveInject = sync.liveInject ?: state.liveInject,
                                 aiEnabled = sync.aiEnabled ?: state.aiEnabled,
                                 activePresetId = sync.activePresetId ?: state.activePresetId,
@@ -413,6 +420,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sendSyncConfig()
     }
 
+    fun selectNoiseMode(mode: NoiseMode) {
+        _uiState.update { it.copy(noiseMode = mode) }
+        sendSyncConfig()
+    }
+
     fun toggleAiEnabled() {
         _uiState.update { it.copy(aiEnabled = !it.aiEnabled) }
         sendSyncConfig()
@@ -464,12 +476,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             speechMode = state.speechMode,
             liveInject = state.liveInject,
             aiEnabled = state.aiEnabled,
-            presetId = state.activePresetId
+            presetId = state.activePresetId,
+            noiseMode = state.noiseMode.wireValue
         )
         transportClient.sendFrame(MsgType.AUDIO_START, startPayload)
 
         val started = audioRecorder.start(
             context = context,
+            useHardwareNoiseSuppression = (state.noiseMode != NoiseMode.OFF),
             onFrame = { pcm640 ->
                 transportClient.sendFrame(MsgType.AUDIO_PCM, pcm640)
             },
@@ -548,7 +562,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             speechMode = s.speechMode,
             liveInject = s.liveInject,
             aiEnabled = s.aiEnabled,
-            activePresetId = s.activePresetId
+            activePresetId = s.activePresetId,
+            noiseMode = s.noiseMode.wireValue
         )
         transportClient.sendFrame(MsgType.SYNC_CONFIG, payload)
     }

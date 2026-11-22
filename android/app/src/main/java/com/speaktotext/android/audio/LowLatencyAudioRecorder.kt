@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import com.speaktotext.android.util.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +17,7 @@ import kotlin.math.sqrt
 /**
  * Low-latency 16kHz / 16-bit Signed LE / Mono PCM audio recorder.
  * Captures strictly 640-byte (20ms) frames on a dedicated URGENT_AUDIO thread
- * and computes real-time normalized amplitude for UI waveform feedback.
+ * and optionally engages hardware VOICE_COMMUNICATION + NoiseSuppressor beamforming.
  */
 class LowLatencyAudioRecorder {
 
@@ -32,6 +33,7 @@ class LowLatencyAudioRecorder {
     @SuppressLint("MissingPermission")
     fun start(
         context: Context,
+        useHardwareNoiseSuppression: Boolean = false,
         onFrame: (ByteArray) -> Unit,
         onError: (String) -> Unit
     ): Boolean {
@@ -51,7 +53,7 @@ class LowLatencyAudioRecorder {
         }
 
         val bufferSize = maxOf(minBufSize * 2, FRAME_BYTES * 8)
-        val record = createAudioRecord(bufferSize)
+        val record = createAudioRecord(bufferSize, useHardwareNoiseSuppression)
         if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
             try {
                 record?.release()
@@ -60,6 +62,12 @@ class LowLatencyAudioRecorder {
             recording.set(false)
             onError("麦克风初始化失败，可能正被其他应用占用")
             return false
+        }
+
+        val suppressor = if (useHardwareNoiseSuppression) {
+            attachNoiseSuppressor(record.audioSessionId)
+        } else {
+            null
         }
 
         val thread = Thread({
@@ -109,6 +117,10 @@ class LowLatencyAudioRecorder {
                 recording.set(false)
                 _amplitude.value = 0f
                 try {
+                    suppressor?.release()
+                } catch (_: Throwable) {
+                }
+                try {
                     if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         record.stop()
                     }
@@ -122,7 +134,22 @@ class LowLatencyAudioRecorder {
         }, "SpeakToText-AudioCapture")
 
         captureThread = thread
-        thread.start()
+        try {
+            thread.start()
+        } catch (t: Throwable) {
+            captureThread = null
+            recording.set(false)
+            try {
+                suppressor?.release()
+            } catch (_: Throwable) {
+            }
+            try {
+                record.release()
+            } catch (_: Throwable) {
+            }
+            onError(t.message ?: "无法启动音频采集线程")
+            return false
+        }
         return true
     }
 
@@ -140,34 +167,59 @@ class LowLatencyAudioRecorder {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(bufferSize: Int): AudioRecord? {
-        val primary = try {
-            AudioRecord(
+    private fun createAudioRecord(
+        bufferSize: Int,
+        useHardwareNoiseSuppression: Boolean
+    ): AudioRecord? {
+        val sources = if (useHardwareNoiseSuppression) {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                CHANNEL_CONFIG,
-                AUDIO_FORMAT,
-                bufferSize
+                MediaRecorder.AudioSource.MIC
             )
-        } catch (_: Throwable) {
-            null
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
         }
-        if (primary != null && primary.state == AudioRecord.STATE_INITIALIZED) {
-            return primary
+
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    CHANNEL_CONFIG,
+                    AUDIO_FORMAT,
+                    bufferSize
+                )
+            } catch (_: Throwable) {
+                null
+            }
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                return candidate
+            }
+            try {
+                candidate?.release()
+            } catch (_: Throwable) {
+            }
         }
-        try {
-            primary?.release()
-        } catch (_: Throwable) {
-        }
-        // Fallback to standard MIC source if VOICE_RECOGNITION is unavailable on an older ROM
+        return null
+    }
+
+    private fun attachNoiseSuppressor(audioSessionId: Int): NoiseSuppressor? {
         return try {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE,
-                CHANNEL_CONFIG,
-                AUDIO_FORMAT,
-                bufferSize
-            )
+            if (!NoiseSuppressor.isAvailable()) {
+                return null
+            }
+            NoiseSuppressor.create(audioSessionId)?.apply {
+                try {
+                    enabled = true
+                } catch (t: Throwable) {
+                    release()
+                    throw t
+                }
+            }
         } catch (_: Throwable) {
             null
         }

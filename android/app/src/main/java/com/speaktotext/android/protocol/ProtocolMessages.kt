@@ -15,6 +15,17 @@ enum class SpeechMode(val wireValue: String, val label: String) {
     }
 }
 
+enum class NoiseMode(val wireValue: String, val label: String) {
+    OFF("off", "安静直通"),
+    GENERAL("general", "所有人可用"),
+    PERSONAL("personal", "仅限本人");
+
+    companion object {
+        fun fromWire(value: String?): NoiseMode =
+            entries.firstOrNull { it.wireValue == value } ?: OFF
+    }
+}
+
 data class PresetItem(
     val id: String,
     val name: String,
@@ -26,7 +37,21 @@ data class AuthOkPayload(
     val liveInject: Boolean,
     val aiEnabled: Boolean,
     val activePresetId: String,
-    val presets: List<PresetItem>
+    val presets: List<PresetItem>,
+    val noiseMode: String? = null,
+    val voiceprintEnrolled: Boolean? = null
+)
+
+data class AudioStartPayload(
+    val sampleRate: Int = 16000,
+    val channels: Int = 1,
+    val bitDepth: Int = 16,
+    val speechMode: SpeechMode,
+    val liveInject: Boolean,
+    val aiEnabled: Boolean,
+    val presetId: String,
+    val noiseMode: String? = null,
+    val voiceprintEnrolled: Boolean? = null
 )
 
 data class TextPartialPayload(
@@ -59,7 +84,9 @@ data class SyncConfigPayload(
     val liveInject: Boolean?,
     val aiEnabled: Boolean?,
     val activePresetId: String?,
-    val presets: List<PresetItem>? = null
+    val presets: List<PresetItem>? = null,
+    val noiseMode: String? = null,
+    val voiceprintEnrolled: Boolean? = null
 )
 
 object ProtocolMessages {
@@ -82,7 +109,9 @@ object ProtocolMessages {
         speechMode: SpeechMode,
         liveInject: Boolean,
         aiEnabled: Boolean,
-        presetId: String
+        presetId: String,
+        noiseMode: String? = null,
+        voiceprintEnrolled: Boolean? = null
     ): ByteArray {
         val json = JSONObject()
             .put("sampleRate", 16000)
@@ -92,20 +121,51 @@ object ProtocolMessages {
             .put("liveInject", liveInject)
             .put("aiEnabled", aiEnabled)
             .put("presetId", presetId)
+        if (noiseMode != null) {
+            json.put("noiseMode", noiseMode)
+        }
+        if (voiceprintEnrolled != null) {
+            json.put("voiceprintEnrolled", voiceprintEnrolled)
+        }
         return json.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    fun decodeAudioStart(payload: ByteArray): AudioStartPayload? {
+        return runCatching {
+            val obj = JSONObject(String(payload, Charsets.UTF_8))
+            AudioStartPayload(
+                sampleRate = obj.optInt("sampleRate", 16000),
+                channels = obj.optInt("channels", 1),
+                bitDepth = obj.optInt("bitDepth", 16),
+                speechMode = SpeechMode.fromWire(obj.optString("speechMode", "zh_to_zh")),
+                liveInject = obj.optBoolean("liveInject", true),
+                aiEnabled = obj.optBoolean("aiEnabled", false),
+                presetId = obj.optString("presetId", "typo"),
+                noiseMode = obj.optNullableString("noiseMode"),
+                voiceprintEnrolled = obj.optNullableBoolean("voiceprintEnrolled")
+            )
+        }.getOrNull()
     }
 
     fun encodeSyncConfig(
         speechMode: SpeechMode,
         liveInject: Boolean,
         aiEnabled: Boolean,
-        activePresetId: String
+        activePresetId: String,
+        noiseMode: String? = null,
+        voiceprintEnrolled: Boolean? = null
     ): ByteArray {
         val json = JSONObject()
             .put("speechMode", speechMode.wireValue)
             .put("liveInject", liveInject)
             .put("aiEnabled", aiEnabled)
             .put("activePresetId", activePresetId)
+        if (noiseMode != null) {
+            json.put("noiseMode", noiseMode)
+        }
+        if (voiceprintEnrolled != null) {
+            json.put("voiceprintEnrolled", voiceprintEnrolled)
+        }
         return json.toString().toByteArray(Charsets.UTF_8)
     }
 
@@ -118,7 +178,9 @@ object ProtocolMessages {
                 liveInject = obj.optBoolean("liveInject", true),
                 aiEnabled = obj.optBoolean("aiEnabled", false),
                 activePresetId = obj.optString("activePresetId", "typo"),
-                presets = if (presets.isEmpty()) DEFAULT_PRESETS else presets
+                presets = if (presets.isEmpty()) DEFAULT_PRESETS else presets,
+                noiseMode = obj.optNullableString("noiseMode"),
+                voiceprintEnrolled = obj.optNullableBoolean("voiceprintEnrolled")
             )
         }.getOrNull()
     }
@@ -173,13 +235,23 @@ object ProtocolMessages {
             val obj = JSONObject(String(payload, Charsets.UTF_8))
             val presetsArr = obj.optJSONArray("presets")
             SyncConfigPayload(
-                speechMode = if (obj.has("speechMode")) SpeechMode.fromWire(obj.optString("speechMode")) else null,
-                liveInject = if (obj.has("liveInject")) obj.optBoolean("liveInject") else null,
-                aiEnabled = if (obj.has("aiEnabled")) obj.optBoolean("aiEnabled") else null,
-                activePresetId = if (obj.has("activePresetId")) obj.optString("activePresetId") else null,
-                presets = if (presetsArr != null) parsePresets(presetsArr) else null
+                speechMode = obj.optNullableString("speechMode")?.let { SpeechMode.fromWire(it) },
+                liveInject = obj.optNullableBoolean("liveInject"),
+                aiEnabled = obj.optNullableBoolean("aiEnabled"),
+                activePresetId = obj.optNullableString("activePresetId"),
+                presets = if (presetsArr != null) parsePresets(presetsArr) else null,
+                noiseMode = obj.optNullableString("noiseMode"),
+                voiceprintEnrolled = obj.optNullableBoolean("voiceprintEnrolled")
             )
         }.getOrNull()
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        return if (has(key) && !isNull(key)) optString(key) else null
+    }
+
+    private fun JSONObject.optNullableBoolean(key: String): Boolean? {
+        return if (has(key) && !isNull(key)) optBoolean(key) else null
     }
 
     private fun parsePresets(arr: JSONArray?): List<PresetItem> {

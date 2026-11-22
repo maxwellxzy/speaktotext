@@ -4,6 +4,7 @@ public enum ASREngineKind: String, CaseIterable, Codable, Sendable, Identifiable
     case sherpaParaformer = "sherpa_paraformer"
     case appleFastStreaming = "fast_streaming"
     case appleDictation = "dictation"
+    case cloudOpenAI = "cloud_openai"
 
     public var id: String { rawValue }
 
@@ -12,6 +13,7 @@ public enum ASREngineKind: String, CaseIterable, Codable, Sendable, Identifiable
         case .sherpaParaformer: return "Sherpa 本地流式 (Paraformer)"
         case .appleFastStreaming: return "Apple 本地 · 极速流式"
         case .appleDictation: return "Apple 本地 · 自动标点听写"
+        case .cloudOpenAI: return "云端 OpenAI ASR"
         }
     }
 
@@ -20,13 +22,14 @@ public enum ASREngineKind: String, CaseIterable, Codable, Sendable, Identifiable
         case .sherpaParaformer: return "Sherpa Paraformer"
         case .appleFastStreaming: return "Apple 极速流式"
         case .appleDictation: return "Apple 自动标点"
+        case .cloudOpenAI: return "云端 ASR"
         }
     }
 
     public var appleTranscriberKind: AppleTranscriberKind {
         switch self {
         case .appleDictation: return .dictation
-        case .appleFastStreaming, .sherpaParaformer: return .fastStreaming
+        case .appleFastStreaming, .sherpaParaformer, .cloudOpenAI: return .fastStreaming
         }
     }
 }

@@ -16,6 +16,7 @@ struct MenuBarView: View {
             timingSection
             speechModeSection
             engineSection
+            noiseModeSection
             aiPresetSection
             qrDisclosureSection
             historySection
@@ -102,14 +103,40 @@ struct MenuBarView: View {
 
     // MARK: - 3b. ASR Engine Switch
     private var engineSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 8) {
             Text("识别引擎")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-
+            Spacer()
             Picker("识别引擎", selection: $appState.asrEngineKind) {
                 ForEach(ASREngineKind.allCases) { kind in
                     Text(kind.shortName).tag(kind)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .controlSize(.small)
+        }
+    }
+
+    // MARK: - 3c. Denoiser & Voiceprint Isolation
+    private var noiseModeSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("降噪与声纹")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if appState.noiseMode == .personal {
+                    Text(appState.voiceprintEnrolled ? "声纹已锁定" : "未录声纹")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(appState.voiceprintEnrolled ? Color.green : Color.orange)
+                }
+            }
+
+            Picker("降噪与声纹", selection: $appState.noiseMode) {
+                ForEach(NoiseMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
                 }
             }
             .pickerStyle(.segmented)

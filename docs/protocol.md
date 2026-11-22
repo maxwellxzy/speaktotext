@@ -65,7 +65,7 @@
 - `device`: 手机设备名称（如 `Build.MODEL`）。
 - `transport`: `"wifi"` 或 `"bt"`。
 
-### 3.2 `0x02` `AUTH_OK` (Mac → Android)
+### 3.2 `0x02` `AUTH_OK` (Mac → Android / iOS / Desktop)
 鉴权通过后的初始化配置下发。Payload 为 UTF-8 JSON：
 ```json
 {
@@ -73,6 +73,8 @@
   "liveInject": true,
   "aiEnabled": false,
   "activePresetId": "typo",
+  "noiseMode": "off",
+  "voiceprintEnrolled": false,
   "presets": [
     { "id": "typo", "name": "仅查错字", "isBuiltin": true },
     { "id": "clean", "name": "去口语废话", "isBuiltin": true },
@@ -82,8 +84,10 @@
 }
 ```
 - `speechMode` 取值：`"zh_to_zh"`（中文）、`"en_to_en"`（英文）、`"zh_to_en"`（中 → 英）、`"en_to_zh"`（英 → 中）。
+- `noiseMode`（可选，向后兼容）：`"off"`（安静直通）、`"general"`（所有人可用 / GTCRN + 硬件降噪）、`"personal"`（仅限本人 / VoxLock 声纹锁人声）。
+- `voiceprintEnrolled`（可选，向后兼容）：桌面端是否已录入本人 `>=3s` 声纹。
 
-### 3.3 `0x03` `AUDIO_START` (Android → Mac)
+### 3.3 `0x03` `AUDIO_START` (Android / iOS → Mac)
 开启一次语音输入会话。Payload 为 UTF-8 JSON：
 ```json
 {
@@ -93,7 +97,8 @@
   "speechMode": "zh_to_zh",
   "liveInject": true,
   "aiEnabled": false,
-  "presetId": "typo"
+  "presetId": "typo",
+  "noiseMode": "off"
 }
 ```
 
@@ -162,7 +167,9 @@ AI 后处理流式增量（已剥离 `reasoning_content` 与 `<think>...</think>
   "speechMode": "zh_to_en",
   "liveInject": true,
   "aiEnabled": true,
-  "activePresetId": "bullets"
+  "activePresetId": "bullets",
+  "noiseMode": "general",
+  "voiceprintEnrolled": true
 }
 ```
 当 Mac 端新增/重命名/删除预设并需要刷新手机端预设胶囊时，也可附带 `presets` 数组：

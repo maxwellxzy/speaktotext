@@ -4,6 +4,21 @@ import Security
 public enum KeychainStore {
     public static let defaultService = "com.speaktotext.mac.openai"
     public static let defaultAccount = "apiKey"
+    public static let defaultASRAccount = "asrApiKey"
+
+    public static func loadASRAPIKey() -> String {
+        loadAPIKey(service: defaultService, account: defaultASRAccount)
+    }
+
+    @discardableResult
+    public static func saveASRAPIKey(_ key: String) -> Bool {
+        saveAPIKey(key, service: defaultService, account: defaultASRAccount)
+    }
+
+    @discardableResult
+    public static func deleteASRAPIKey() -> Bool {
+        deleteAPIKey(service: defaultService, account: defaultASRAccount)
+    }
 
     public static func loadAPIKey(
         service: String = defaultService,

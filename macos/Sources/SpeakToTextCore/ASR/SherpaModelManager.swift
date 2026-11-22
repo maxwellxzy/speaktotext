@@ -28,6 +28,10 @@ public struct SherpaModelPaths: Sendable, Equatable {
     public let paraformerTokens: URL
     public let punctModelInt8: URL
     public let punctTokensJson: URL
+    public let denoiserDirectory: URL
+    public let gtcrnOnnx: URL
+    public let voxlockEnrollOnnx: URL
+    public let voxlockChunkInt8Onnx: URL
 
     public init(rootDirectory: URL) {
         self.rootDirectory = rootDirectory
@@ -39,6 +43,11 @@ public struct SherpaModelPaths: Sendable, Equatable {
         let punctDir = rootDirectory.appendingPathComponent("ct-transformer-int8", isDirectory: true)
         self.punctModelInt8 = punctDir.appendingPathComponent("model.int8.onnx")
         self.punctTokensJson = punctDir.appendingPathComponent("tokens.json")
+        let denoiseDir = rootDirectory.appendingPathComponent("denoiser", isDirectory: true)
+        self.denoiserDirectory = denoiseDir
+        self.gtcrnOnnx = denoiseDir.appendingPathComponent("gtcrn_simple.onnx")
+        self.voxlockEnrollOnnx = denoiseDir.appendingPathComponent("voxlock_enroll.onnx")
+        self.voxlockChunkInt8Onnx = denoiseDir.appendingPathComponent("voxlock_chunk_int8.onnx")
     }
 
     public var allRequiredFiles: [(label: String, url: URL)] {
@@ -51,6 +60,14 @@ public struct SherpaModelPaths: Sendable, Equatable {
             ("ct-transformer-int8/tokens.json", punctTokensJson)
         ]
     }
+
+    public var allDenoiserFiles: [(label: String, url: URL)] {
+        [
+            ("denoiser/gtcrn_simple.onnx", gtcrnOnnx),
+            ("denoiser/voxlock_enroll.onnx", voxlockEnrollOnnx),
+            ("denoiser/voxlock_chunk_int8.onnx", voxlockChunkInt8Onnx)
+        ]
+    }
 }
 
 /// Manages local Sherpa-ONNX model assets in `~/Library/Application Support/SpeakToText/models/`.
@@ -58,8 +75,9 @@ public final class SherpaModelManager: @unchecked Sendable {
     public static let shared = SherpaModelManager()
 
     public let paths: SherpaModelPaths
+    public let voiceprintURL: URL
 
-    public init(modelsDirectory: URL? = nil) {
+    public init(modelsDirectory: URL? = nil, voiceprintURL: URL? = nil) {
         let dir: URL
         if let modelsDirectory {
             dir = modelsDirectory
@@ -68,12 +86,32 @@ public final class SherpaModelManager: @unchecked Sendable {
             dir = appSupport.appendingPathComponent("SpeakToText/models", isDirectory: true)
         }
         self.paths = SherpaModelPaths(rootDirectory: dir)
+        if let voiceprintURL {
+            self.voiceprintURL = voiceprintURL
+        } else {
+            self.voiceprintURL = dir.deletingLastPathComponent().appendingPathComponent("voiceprint.wav")
+        }
     }
 
     public func status() -> SherpaModelStatus {
+        checkFiles(paths.allRequiredFiles)
+    }
+
+    public func denoiserStatus(for mode: NoiseMode = .personal) -> SherpaModelStatus {
+        switch mode {
+        case .off:
+            return .installed
+        case .general:
+            return checkFiles([("denoiser/gtcrn_simple.onnx", paths.gtcrnOnnx)])
+        case .personal:
+            return checkFiles(paths.allDenoiserFiles)
+        }
+    }
+
+    private func checkFiles(_ entries: [(label: String, url: URL)]) -> SherpaModelStatus {
         let fm = FileManager.default
         var missing: [String] = []
-        for entry in paths.allRequiredFiles {
+        for entry in entries {
             guard fm.fileExists(atPath: entry.url.path),
                   let attrs = try? fm.attributesOfItem(atPath: entry.url.path),
                   let size = attrs[.size] as? NSNumber,
@@ -145,6 +183,37 @@ public final class SherpaModelManager: @unchecked Sendable {
 
         if case .missing(let missing) = status() {
             throw ASRError.assetDownloadFailed("模型下载不完整，缺少: \(missing.joined(separator: ", "))")
+        }
+    }
+
+    /// Downloads any missing speech denoiser models (GTCRN + VoxLock int8).
+    public func downloadDenoiserModels(onProgress: @escaping @Sendable (String) -> Void) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: paths.denoiserDirectory, withIntermediateDirectories: true)
+
+        if !fm.fileExists(atPath: paths.gtcrnOnnx.path) {
+            onProgress("下载 GTCRN 通用降噪模型 (0.5MB)…")
+            let url = URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx")!
+            let (tmp, _) = try await URLSession.shared.download(from: url)
+            try replaceFile(from: tmp, to: paths.gtcrnOnnx)
+        }
+
+        if !fm.fileExists(atPath: paths.voxlockEnrollOnnx.path) {
+            onProgress("下载 VoxLock 声纹编码模型 (12MB)…")
+            let url = URL(string: "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/enroll.onnx")!
+            let (tmp, _) = try await URLSession.shared.download(from: url)
+            try replaceFile(from: tmp, to: paths.voxlockEnrollOnnx)
+        }
+
+        if !fm.fileExists(atPath: paths.voxlockChunkInt8Onnx.path) {
+            onProgress("下载 VoxLock 声纹锁分块模型 (64MB)…")
+            let url = URL(string: "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/chunk_int8.onnx")!
+            let (tmp, _) = try await URLSession.shared.download(from: url)
+            try replaceFile(from: tmp, to: paths.voxlockChunkInt8Onnx)
+        }
+
+        if case .missing(let missing) = denoiserStatus(for: .personal) {
+            throw ASRError.assetDownloadFailed("降噪模型下载不完整，缺少: \(missing.joined(separator: ", "))")
         }
     }
 
