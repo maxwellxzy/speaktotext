@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SpeakToTextCore
 
@@ -68,5 +69,65 @@ struct LiveTextDifferTests {
         #expect(!UTF16.isLeadSurrogate(chunks[0].last!))
         let reconstructed = chunks.flatMap { $0 }
         #expect(String(utf16CodeUnits: reconstructed, count: reconstructed.count) == input)
+    }
+
+    @Test("TextInjector coalesces volatile bursts and commits complete ordered final text on immediate release")
+    @MainActor
+    func textInjectorCoalescesVolatileBurstsAndPreservesExactFinalOrder() async {
+        final class SimulatedEditor: @unchecked Sendable {
+            private let lock = NSLock()
+            private var chars: [Character] = []
+            private var opCount: Int = 0
+
+            func apply(_ op: TextInjectionOperation) {
+                lock.withLock {
+                    opCount += 1
+                    switch op {
+                    case .backspaces(let n):
+                        chars.removeLast(min(n, chars.count))
+                    case .unicodeText(let s):
+                        chars.append(contentsOf: s)
+                    case .paste(let s):
+                        chars.append(contentsOf: s)
+                    }
+                }
+            }
+
+            var text: String { lock.withLock { String(chars) } }
+            var operations: Int { lock.withLock { opCount } }
+        }
+
+        let editor = SimulatedEditor()
+        let injector = TextInjector(
+            coalesceWindowMs: 50,
+            permissionProvider: { true },
+            operationSink: { op in editor.apply(op) }
+        )
+
+        injector.beginSession()
+        // Initial steady append flushes immediately
+        let r1 = injector.applyLiveText("如果我说完话")
+        #expect(r1 == .unicodeDiff(backspaces: 0, insertedCount: 6))
+
+        // Rapid volatile homophone churn within 50ms window gets coalesced instead of flooding editor
+        let r2 = injector.applyLiveText("如果我说完话以后马商")
+        let r3 = injector.applyLiveText("如果我说完话以后马上放掉")
+        let r4 = injector.applyLiveText("如果我说完话以后马上放掉安钮")
+        #expect(r2 == .coalesced)
+        #expect(r3 == .coalesced)
+        #expect(r4 == .coalesced)
+
+        // Immediate button release triggers final commit before coalesce timer even fires
+        let finalText = "如果我说完话以后马上放掉按钮，文字也必须完整不乱序。"
+        _ = injector.commitFinalText(finalText, preferPasteForBatch: false)
+        await injector.waitUntilIdle()
+
+        // Ensure stale coalesce timer was cancelled and cannot overwrite editor after final commit
+        try? await Task.sleep(for: .milliseconds(80))
+        await injector.waitUntilIdle()
+
+        #expect(editor.text == finalText)
+        #expect(injector.currentInjectedText == finalText)
+        #expect(editor.operations <= 4)
     }
 }

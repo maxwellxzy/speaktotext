@@ -1281,6 +1281,7 @@ public final class AppState: ObservableObject {
         } else {
             let injStart = DispatchTime.now().uptimeNanoseconds
             let res = textInjector.commitFinalText(baseOutput, preferPasteForBatch: !currentSessionLiveInject)
+            await textInjector.waitUntilIdle()
             let finalInjectMs = res == .noOp ? 0 : LatencyMetrics.elapsedMs(from: injStart, to: DispatchTime.now().uptimeNanoseconds)
             let totalInjectMs = max(sessionInjectTotalMs, finalInjectMs)
 
@@ -1378,6 +1379,7 @@ public final class AppState: ObservableObject {
                 } else {
                     self.textInjector.commitFinalText(finalAI, preferPasteForBatch: false)
                 }
+                await self.textInjector.waitUntilIdle()
                 let injectMs = LatencyMetrics.elapsedMs(from: injStart, to: DispatchTime.now().uptimeNanoseconds)
 
                 let didInject = self.textInjector.didInjectInSession
