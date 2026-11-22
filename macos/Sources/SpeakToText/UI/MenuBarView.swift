@@ -15,6 +15,7 @@ struct MenuBarView: View {
             connectionCard
             timingSection
             speechModeSection
+            engineSection
             aiPresetSection
             qrDisclosureSection
             historySection
@@ -92,6 +93,23 @@ struct MenuBarView: View {
             Picker("语言与实时互译", selection: $appState.speechMode) {
                 ForEach(SpeechMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    // MARK: - 3b. ASR Engine Switch
+    private var engineSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("识别引擎")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Picker("识别引擎", selection: $appState.asrEngineKind) {
+                ForEach(ASREngineKind.allCases) { kind in
+                    Text(kind.shortName).tag(kind)
                 }
             }
             .pickerStyle(.segmented)

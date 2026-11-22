@@ -28,6 +28,7 @@ public struct SystemDiagnostics: Sendable, Equatable {
     public var bluetooth: PermissionState = .notDetermined
     public var localNetwork: PermissionState = .granted
     public var translationPack: PermissionState = .notDetermined
+    public var sherpaModels: PermissionState = .notDetermined
 
     public init() {}
 }
@@ -73,6 +74,15 @@ public enum PermissionChecker {
             diag.translationPack = .unavailable
         @unknown default:
             diag.translationPack = .notDetermined
+        }
+
+        switch SherpaModelManager.shared.status() {
+        case .installed:
+            diag.sherpaModels = .granted
+        case .missing:
+            diag.sherpaModels = .notDetermined
+        case .downloading:
+            diag.sherpaModels = .downloading
         }
 
         return diag

@@ -1,0 +1,5 @@
+module CSherpaOnnx {
+    header "CSherpaOnnx.h"
+    link "sherpa-onnx-c-api"
+    export *
+}

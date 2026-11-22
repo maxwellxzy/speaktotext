@@ -3,15 +3,29 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+VENDOR_LIB_DIR="$MACOS_DIR/Vendor/sherpa-onnx/lib"
 BUILD_DIR="$MACOS_DIR/build"
 APP_BUNDLE="$BUILD_DIR/SpeakToText.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_BIN_DIR="$CONTENTS_DIR/MacOS"
+FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 CONFIGURATION="${BUILD_CONFIGURATION:-release}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 BUNDLE_ID="${BUNDLE_ID:-com.speaktotext.mac}"
+
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"SpeakToText Dev"'; then
+    SIGN_IDENTITY="SpeakToText Dev"
+  else
+    SIGN_IDENTITY="-"
+  fi
+fi
+
+if [[ ! -f "$VENDOR_LIB_DIR/libsherpa-onnx-c-api.dylib" || ! -f "$VENDOR_LIB_DIR/libonnxruntime.dylib" ]]; then
+  echo "==> Vendor sherpa-onnx dylibs missing; running setup_sherpa.sh..."
+  "$SCRIPT_DIR/setup_sherpa.sh"
+fi
 
 echo "==> Building SpeakToText (arm64, configuration=$CONFIGURATION)..."
 cd "$MACOS_DIR"
@@ -25,9 +39,46 @@ fi
 
 echo "==> Assembling $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_BIN_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_BIN_DIR" "$FRAMEWORKS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_BIN_DIR/SpeakToText"
 chmod +x "$MACOS_BIN_DIR/SpeakToText"
+
+echo "==> Embedding sherpa-onnx & onnxruntime dylibs into Frameworks/..."
+cp -a "$VENDOR_LIB_DIR"/*.dylib "$FRAMEWORKS_DIR/"
+
+# Fix install names and rpaths so SpeakToText.app runs completely standalone outside the dev tree.
+for dylib in "$FRAMEWORKS_DIR"/*.dylib; do
+  [[ -L "$dylib" ]] && continue
+  base_name="$(basename "$dylib")"
+  chmod u+w "$dylib"
+  install_name_tool -id "@rpath/$base_name" "$dylib"
+  if ! otool -l "$dylib" | grep -q "@loader_path"; then
+    install_name_tool -add_rpath "@loader_path" "$dylib" || true
+  fi
+done
+
+if otool -L "$FRAMEWORKS_DIR/libsherpa-onnx-c-api.dylib" | grep -q "libonnxruntime"; then
+  old_ort="$(otool -L "$FRAMEWORKS_DIR/libsherpa-onnx-c-api.dylib" | awk '/libonnxruntime/{print $1; exit}')"
+  if [[ -n "$old_ort" && "$old_ort" != "@rpath/libonnxruntime.dylib" ]]; then
+    install_name_tool -change "$old_ort" "@rpath/libonnxruntime.dylib" "$FRAMEWORKS_DIR/libsherpa-onnx-c-api.dylib"
+  fi
+fi
+
+# Strip any absolute/dev rpaths from main binary and ensure @executable_path/../Frameworks is present.
+while IFS= read -r existing_rpath; do
+  if [[ "$existing_rpath" != @* ]]; then
+    install_name_tool -delete_rpath "$existing_rpath" "$MACOS_BIN_DIR/SpeakToText" || true
+  fi
+done < <(otool -l "$MACOS_BIN_DIR/SpeakToText" | awk '/cmd LC_RPATH/{getline; getline; print $2}')
+
+if ! otool -l "$MACOS_BIN_DIR/SpeakToText" | grep -q "@executable_path/../Frameworks"; then
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "$MACOS_BIN_DIR/SpeakToText"
+fi
+
+old_sherpa="$(otool -L "$MACOS_BIN_DIR/SpeakToText" | awk '/libsherpa-onnx-c-api/{print $1; exit}')"
+if [[ -n "$old_sherpa" && "$old_sherpa" != "@rpath/libsherpa-onnx-c-api.dylib" ]]; then
+  install_name_tool -change "$old_sherpa" "@rpath/libsherpa-onnx-c-api.dylib" "$MACOS_BIN_DIR/SpeakToText"
+fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,8 +121,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Code signing ($SIGN_IDENTITY)..."
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-codesign --verify --verbose=2 "$APP_BUNDLE"
+echo "==> Code signing inside-out ($SIGN_IDENTITY)..."
+for dylib in "$FRAMEWORKS_DIR"/*.dylib; do
+  [[ -L "$dylib" ]] && continue
+  codesign --force --sign "$SIGN_IDENTITY" "$dylib"
+done
+codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
 echo "==> Done: $APP_BUNDLE"

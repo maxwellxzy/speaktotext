@@ -31,6 +31,8 @@ public final class BluetoothRFCOMMServer: NSObject, TransportServer {
 
     private let writeQueue = DispatchQueue(label: "com.speaktotext.bt.rfcomm.write", qos: .userInteractive)
     private let parseQueue = DispatchQueue(label: "com.speaktotext.bt.rfcomm.parse", qos: .userInteractive)
+    private let sdpQueue = DispatchQueue(label: "com.speaktotext.bt.sdp", qos: .userInitiated)
+    private var startGeneration: UInt64 = 0
 
     public override init() {
         super.init()
@@ -43,58 +45,77 @@ public final class BluetoothRFCOMMServer: NSObject, TransportServer {
             throw NSError(domain: "SpeakToText.BT", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid BT UUID"])
         }
 
+        let gen = startGeneration
         let uuidBytes = withUnsafeBytes(of: serviceUUID.uuid) { Data($0) }
-        let sdpDict: [String: Any] = [
-            "0001 - ServiceClassIDList": [uuidBytes],
-            "0004 - ProtocolDescriptorList": [
-                [Data([0x01, 0x00])],
-                [
-                    Data([0x00, 0x03]),
+        let serviceName = ProtocolConstants.bluetoothServiceName
+
+        // Publish SDP record off @MainActor because IOBluetoothCoreBluetoothCoordinator
+        // waits on an internal semaphore that can deadlock if called synchronously on main thread before RunLoop starts.
+        sdpQueue.async { [weak self] in
+            let sdpDict: [String: Any] = [
+                "0001 - ServiceClassIDList": [uuidBytes],
+                "0004 - ProtocolDescriptorList": [
+                    [Data([0x01, 0x00])],
                     [
-                        "DataElementType": 1,
-                        "DataElementSize": 1,
-                        "DataElementValue": NSNumber(value: UInt8(1))
+                        Data([0x00, 0x03]),
+                        [
+                            "DataElementType": 1,
+                            "DataElementSize": 1,
+                            "DataElementValue": NSNumber(value: UInt8(1))
+                        ]
                     ]
-                ]
-            ],
-            "0005 - BrowseGroupList": [Data([0x10, 0x02])],
-            "0100 - ServiceName*": ProtocolConstants.bluetoothServiceName
-        ]
+                ],
+                "0005 - BrowseGroupList": [Data([0x10, 0x02])],
+                "0100 - ServiceName*": serviceName
+            ]
 
-        guard let published = IOBluetoothSDPServiceRecord.publishedServiceRecord(with: sdpDict) else {
-            let msg = "无法发布蓝牙 SDP 服务（请检查蓝牙是否开启及权限是否授予）"
-            onEvent?(.error(msg))
-            throw NSError(domain: "SpeakToText.BT", code: -2, userInfo: [NSLocalizedDescriptionKey: msg])
-        }
+            guard let published = IOBluetoothSDPServiceRecord.publishedServiceRecord(with: sdpDict) else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.startGeneration == gen else { return }
+                    self.onEvent?(.error("无法发布蓝牙 SDP 服务（请检查蓝牙是否开启及权限是否授予）"))
+                }
+                return
+            }
 
-        var assignedChannel: BluetoothRFCOMMChannelID = 1
-        let status = published.getRFCOMMChannelID(&assignedChannel)
-        guard status == kIOReturnSuccess else {
-            published.remove()
-            let msg = "获取分配的 RFCOMM Channel ID 失败 (status=\(status))"
-            onEvent?(.error(msg))
-            throw NSError(domain: "SpeakToText.BT", code: Int(status), userInfo: [NSLocalizedDescriptionKey: msg])
-        }
+            var assignedChannel: BluetoothRFCOMMChannelID = 1
+            let status = published.getRFCOMMChannelID(&assignedChannel)
+            guard status == kIOReturnSuccess else {
+                published.remove()
+                Task { @MainActor [weak self] in
+                    guard let self, self.startGeneration == gen else { return }
+                    self.onEvent?(.error("获取分配的 RFCOMM Channel ID 失败 (status=\(status))"))
+                }
+                return
+            }
 
-        self.sdpRecord = published
-        self.channelID = assignedChannel
-        self.incomingNotification = IOBluetoothRFCOMMChannel.register(
-            forChannelOpenNotifications: self,
-            selector: #selector(handleChannelOpened(_:channel:)),
-            withChannelID: assignedChannel,
-            direction: kIOBluetoothUserNotificationChannelDirectionIncoming
-        )
-        self.isListening = (self.incomingNotification != nil)
-        if !self.isListening {
-            published.remove()
-            self.sdpRecord = nil
-            let msg = "注册 RFCOMM 通道监听失败"
-            onEvent?(.error(msg))
-            throw NSError(domain: "SpeakToText.BT", code: -3, userInfo: [NSLocalizedDescriptionKey: msg])
+            nonisolated(unsafe) let publishedRecord = published
+            let resolvedChannel = assignedChannel
+            Task { @MainActor [weak self] in
+                guard let self, self.startGeneration == gen else {
+                    publishedRecord.remove()
+                    return
+                }
+                self.sdpRecord = publishedRecord
+                self.channelID = resolvedChannel
+                self.incomingNotification = IOBluetoothRFCOMMChannel.register(
+                    forChannelOpenNotifications: self,
+                    selector: #selector(self.handleChannelOpened(_:channel:)),
+                    withChannelID: resolvedChannel,
+                    direction: kIOBluetoothUserNotificationChannelDirectionIncoming
+                )
+                self.isListening = (self.incomingNotification != nil)
+                if !self.isListening {
+                    publishedRecord.remove()
+                    self.sdpRecord = nil
+                    self.onEvent?(.error("注册 RFCOMM 通道监听失败"))
+                }
+            }
         }
     }
 
     public func stop() {
+        startGeneration &+= 1
+
         activeChannel?.setDelegate(nil)
         activeChannel?.close()
         activeChannel = nil

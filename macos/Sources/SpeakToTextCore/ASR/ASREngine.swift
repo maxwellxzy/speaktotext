@@ -1,5 +1,36 @@
 import Foundation
 
+public enum ASREngineKind: String, CaseIterable, Codable, Sendable, Identifiable {
+    case sherpaParaformer = "sherpa_paraformer"
+    case appleFastStreaming = "fast_streaming"
+    case appleDictation = "dictation"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .sherpaParaformer: return "Sherpa 本地流式 (Paraformer)"
+        case .appleFastStreaming: return "Apple 本地 · 极速流式"
+        case .appleDictation: return "Apple 本地 · 自动标点听写"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .sherpaParaformer: return "Sherpa Paraformer"
+        case .appleFastStreaming: return "Apple 极速流式"
+        case .appleDictation: return "Apple 自动标点"
+        }
+    }
+
+    public var appleTranscriberKind: AppleTranscriberKind {
+        switch self {
+        case .appleDictation: return .dictation
+        case .appleFastStreaming, .sherpaParaformer: return .fastStreaming
+        }
+    }
+}
+
 public enum AppleTranscriberKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fastStreaming = "fast_streaming"
     case dictation = "dictation"
@@ -61,7 +92,7 @@ public enum ASRError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Pluggable ASR engine protocol (Phase 1: Apple SpeechAnalyzer; Phase 2: SenseVoice / Whisper).
+/// Pluggable ASR engine protocol (Sherpa-ONNX Streaming Paraformer / Apple SpeechAnalyzer).
 public protocol ASREngine: AnyObject, Sendable {
     func warmUp(locale: Locale) async throws
     func startSession(

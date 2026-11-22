@@ -194,12 +194,12 @@ private struct ConsoleOverviewTab: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Text("Standby 热待命常驻")
+                                Text(appState.asrEngineKind == .sherpaParaformer ? "Silero VAD + Paraformer int8 + 标点" : "Standby 热待命常驻")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.green)
                             }
-                            Picker("端侧识别引擎", selection: $appState.transcriberKind) {
-                                ForEach(AppleTranscriberKind.allCases) { kind in
+                            Picker("端侧识别引擎", selection: $appState.asrEngineKind) {
+                                ForEach(ASREngineKind.allCases) { kind in
                                     Text(kind.displayName).tag(kind)
                                 }
                             }
@@ -253,7 +253,7 @@ private struct ConsoleOverviewTab: View {
                 }
 
                 // Real-time Latency Diagnostics Card
-                LatencyDiagnosticsCard(tracker: appState.latencyTracker, currentKind: appState.transcriberKind)
+                LatencyDiagnosticsCard(tracker: appState.latencyTracker, currentKind: appState.asrEngineKind)
 
                 // Recent History
                 VStack(alignment: .leading, spacing: 6) {
@@ -355,7 +355,7 @@ private struct ConsoleOverviewTab: View {
 
 private struct LatencyDiagnosticsCard: View {
     let tracker: LatencyHistoryTracker
-    let currentKind: AppleTranscriberKind
+    let currentKind: ASREngineKind
 
     var body: some View {
         GroupBox {
@@ -556,6 +556,36 @@ private struct ConnectionPermissionsTab: View {
                         ) {
                             appState.triggerTranslationPackDownload = true
                         }
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("本地 Sherpa Paraformer 模型包")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("Silero VAD + Streaming Paraformer int8 + CT-Transformer 标点（~\(max(298, SherpaModelManager.shared.installedSizeMB())) MB）")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(appState.sherpaModelStatus.label)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(pillColor(appState.diagnostics.sherpaModels).opacity(0.14), in: Capsule())
+                                .foregroundStyle(pillColor(appState.diagnostics.sherpaModels))
+                            if !appState.sherpaModelStatus.isInstalled {
+                                Button("下载模型") {
+                                    appState.downloadSherpaModels()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            Button("打开模型目录") {
+                                appState.openSherpaModelsDirectory()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(12)
                     }
                 }
             }
@@ -794,6 +824,9 @@ private struct AIManualInterfaceTab: View {
                 }
             }
             .padding(20)
+        }
+        .onAppear {
+            appState.ensureAPIKeyLoaded()
         }
     }
 

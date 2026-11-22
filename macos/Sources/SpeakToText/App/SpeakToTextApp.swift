@@ -86,11 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let appState, panelController == nil {
             panelController = FloatingPreviewPanelController(appState: appState)
         }
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             NSApp.activate(ignoringOtherApps: true)
             if let mainWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
                 mainWindow.makeKeyAndOrderFront(nil)
             }
+            self?.appState?.startServicesIfNeeded()
         }
     }
 

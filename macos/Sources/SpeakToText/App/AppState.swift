@@ -42,7 +42,7 @@ public final class AppState: ObservableObject {
         didSet {
             defaults.set(speechMode.rawValue, forKey: Keys.speechMode)
             if !isApplyingRemoteSync { pushSyncConfig() }
-            Task { try? await speechEngine.warmUp(locale: speechMode.sourceLocale) }
+            Task { try? await activeASREngine.warmUp(locale: speechMode.sourceLocale) }
         }
     }
     @Published public var liveInject: Bool {
@@ -54,29 +54,37 @@ public final class AppState: ObservableObject {
     @Published public var aiEnabled: Bool {
         didSet {
             defaults.set(aiEnabled, forKey: Keys.aiEnabled)
+            if aiEnabled { ensureAPIKeyLoaded() }
             if !isApplyingRemoteSync { pushSyncConfig() }
         }
     }
-    @Published public var transcriberKind: AppleTranscriberKind {
+    @Published public var asrEngineKind: ASREngineKind {
         didSet {
-            defaults.set(transcriberKind.rawValue, forKey: Keys.transcriberKind)
-            let kind = transcriberKind
+            defaults.set(asrEngineKind.rawValue, forKey: Keys.asrEngineKind)
+            let kind = asrEngineKind
             let locale = speechMode.sourceLocale
-            Task { await speechEngine.setTranscriberKind(kind, warmLocale: locale) }
+            Task {
+                if kind == .sherpaParaformer {
+                    try? await sherpaEngine.warmUp(locale: locale)
+                } else {
+                    await appleSpeechEngine.setTranscriberKind(kind.appleTranscriberKind, warmLocale: locale)
+                }
+            }
         }
     }
+    @Published public private(set) var sherpaModelStatus: SherpaModelStatus = SherpaModelManager.shared.status()
 
     // MARK: - Transport & Connection State
     @Published public var wifiEnabled: Bool {
         didSet {
             defaults.set(wifiEnabled, forKey: Keys.wifiEnabled)
-            restartTransports()
+            if hasStartedServices { restartTransports() }
         }
     }
     @Published public var btEnabled: Bool {
         didSet {
             defaults.set(btEnabled, forKey: Keys.btEnabled)
-            restartTransports()
+            if hasStartedServices { restartTransports() }
         }
     }
     @Published public var pairingToken: String {
@@ -107,7 +115,12 @@ public final class AppState: ObservableObject {
     }
     @Published public var apiKey: String {
         didSet {
-            _ = KeychainStore.saveAPIKey(apiKey)
+            guard !isPopulatingAPIKeyFromKeychain else { return }
+            hasLoadedAPIKey = true
+            let keyToSave = apiKey
+            Task.detached(priority: .utility) {
+                _ = KeychainStore.saveAPIKey(keyToSave)
+            }
         }
     }
     public let presetStore: PromptPresetStore
@@ -122,12 +135,17 @@ public final class AppState: ObservableObject {
     // MARK: - Core Services
     private let wifiServer = WiFiTCPServer(port: ProtocolConstants.defaultTCPPort)
     private let btServer = BluetoothRFCOMMServer()
-    private let speechEngine: AppleSpeechEngine
+    private let appleSpeechEngine: AppleSpeechEngine
+    private let sherpaEngine = SherpaParaformerEngine()
     private let translator = IncrementalTranslator()
     private let aiClient = OpenAICompatClient()
     private let textInjector = TextInjector()
     private let defaults: UserDefaults
     private let pcmBridge = PCMPipelineBridge()
+
+    private var activeASREngine: any ASREngine {
+        asrEngineKind == .sherpaParaformer ? sherpaEngine : appleSpeechEngine
+    }
 
     private var activeServer: (any TransportServer)? {
         switch activeTransport {
@@ -138,6 +156,10 @@ public final class AppState: ObservableObject {
     }
 
     private var isApplyingRemoteSync = false
+    private var hasStartedServices = false
+    private var hasLoadedAPIKey = false
+    private var isLoadingAPIKey = false
+    private var isPopulatingAPIKeyFromKeychain = false
     private var sessionStartTimeNs: UInt64 = 0
     private var asrReadyNs: UInt64 = 0
     private var lastLatencyMs: Int = 0
@@ -149,6 +171,7 @@ public final class AppState: ObservableObject {
     private var currentSessionLiveInject: Bool = true
     private var currentSessionAIEnabled: Bool = false
     private var currentSessionMode: SpeechMode = .zhToZh
+    private var currentSessionEngine: (any ASREngine)?
 
     private var audioSessionTask: Task<Void, Never>?
     private var aiTask: Task<Void, Never>?
@@ -164,7 +187,8 @@ public final class AppState: ObservableObject {
         static let speechMode = "SpeakToText.speechMode"
         static let liveInject = "SpeakToText.liveInject"
         static let aiEnabled = "SpeakToText.aiEnabled"
-        static let transcriberKind = "SpeakToText.transcriberKind"
+        static let asrEngineKind = "SpeakToText.asrEngineKind"
+        static let legacyTranscriberKind = "SpeakToText.transcriberKind"
         static let wifiEnabled = "SpeakToText.wifiEnabled"
         static let btEnabled = "SpeakToText.btEnabled"
         static let pairingToken = "SpeakToText.pairingToken"
@@ -175,10 +199,22 @@ public final class AppState: ObservableObject {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let savedMode = defaults.string(forKey: Keys.speechMode).flatMap(SpeechMode.init(rawValue:)) ?? .zhToZh
-        let savedKind = defaults.string(forKey: Keys.transcriberKind).flatMap(AppleTranscriberKind.init(rawValue:)) ?? .fastStreaming
+        let initialSherpaStatus = SherpaModelManager.shared.status()
+        let savedEngine: ASREngineKind
+        if let raw = defaults.string(forKey: Keys.asrEngineKind), let parsed = ASREngineKind(rawValue: raw) {
+            savedEngine = parsed
+        } else if initialSherpaStatus.isInstalled {
+            savedEngine = .sherpaParaformer
+        } else if let legacyRaw = defaults.string(forKey: Keys.legacyTranscriberKind),
+                  let legacyParsed = ASREngineKind(rawValue: legacyRaw) {
+            savedEngine = legacyParsed
+        } else {
+            savedEngine = .appleFastStreaming
+        }
         self.speechMode = savedMode
-        self.transcriberKind = savedKind
-        self.speechEngine = AppleSpeechEngine(transcriberKind: savedKind)
+        self.asrEngineKind = savedEngine
+        self.sherpaModelStatus = initialSherpaStatus
+        self.appleSpeechEngine = AppleSpeechEngine(transcriberKind: savedEngine.appleTranscriberKind)
         self.liveInject = defaults.object(forKey: Keys.liveInject) as? Bool ?? true
         self.aiEnabled = defaults.object(forKey: Keys.aiEnabled) as? Bool ?? false
         self.wifiEnabled = defaults.object(forKey: Keys.wifiEnabled) as? Bool ?? true
@@ -191,7 +227,7 @@ public final class AppState: ObservableObject {
         } else {
             self.aiConfig = OpenAICompatConfig()
         }
-        self.apiKey = KeychainStore.loadAPIKey()
+        self.apiKey = ""
         self.presetStore = PromptPresetStore(userDefaults: defaults)
 
         if let histData = defaults.data(forKey: Keys.history),
@@ -212,11 +248,28 @@ public final class AppState: ObservableObject {
             .store(in: &cancellables)
 
         wireTransportCallbacks()
+    }
+
+    /// Starts network/Bluetooth listeners and warms up ASR only after the main RunLoop & window are up.
+    public func startServicesIfNeeded() {
+        guard !hasStartedServices else { return }
+        hasStartedServices = true
+
         restartTransports()
 
+        let shouldPreloadAPIKey = self.aiEnabled
+        let engineKind = self.asrEngineKind
+        let locale = self.speechMode.sourceLocale
         Task {
             await refreshDiagnostics()
-            try? await speechEngine.warmUp(locale: savedMode.sourceLocale)
+            if shouldPreloadAPIKey {
+                ensureAPIKeyLoaded()
+            }
+            if engineKind == .sherpaParaformer {
+                try? await sherpaEngine.warmUp(locale: locale)
+            } else {
+                try? await appleSpeechEngine.warmUp(locale: locale)
+            }
         }
     }
 
@@ -236,7 +289,31 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshDiagnostics() async {
+        sherpaModelStatus = SherpaModelManager.shared.status()
         diagnostics = await PermissionChecker.collectDiagnostics()
+    }
+
+    public func openSherpaModelsDirectory() {
+        SherpaModelManager.shared.openModelsDirectory()
+    }
+
+    public func downloadSherpaModels() {
+        Task {
+            do {
+                try await SherpaModelManager.shared.downloadMissingModels { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        self?.sherpaModelStatus = .downloading(stage: stage)
+                    }
+                }
+                await refreshDiagnostics()
+                if asrEngineKind == .sherpaParaformer {
+                    try? await sherpaEngine.warmUp(locale: speechMode.sourceLocale)
+                }
+            } catch {
+                sherpaModelStatus = SherpaModelManager.shared.status()
+                lastTransportError = error.localizedDescription
+            }
+        }
     }
 
     public func setActivePreset(_ id: String) {
@@ -303,8 +380,43 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public func ensureAPIKeyLoaded() {
+        guard !hasLoadedAPIKey && !isLoadingAPIKey else { return }
+        isLoadingAPIKey = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = KeychainStore.loadAPIKey()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isLoadingAPIKey = false
+                self.hasLoadedAPIKey = true
+                if self.apiKey.isEmpty && !loaded.isEmpty {
+                    self.isPopulatingAPIKeyFromKeychain = true
+                    self.apiKey = loaded
+                    self.isPopulatingAPIKeyFromKeychain = false
+                }
+            }
+        }
+    }
+
+    public func loadAPIKeyNow() async -> String {
+        if hasLoadedAPIKey || !apiKey.isEmpty {
+            return apiKey
+        }
+        let loaded = await Task.detached(priority: .userInitiated) {
+            KeychainStore.loadAPIKey()
+        }.value
+        hasLoadedAPIKey = true
+        if apiKey.isEmpty && !loaded.isEmpty {
+            isPopulatingAPIKeyFromKeychain = true
+            apiKey = loaded
+            isPopulatingAPIKeyFromKeychain = false
+        }
+        return apiKey
+    }
+
     public func testAIConnection() async throws -> OpenAITestResult {
-        try await aiClient.testConnection(config: aiConfig, apiKey: apiKey)
+        let resolvedKey = await loadAPIKeyNow()
+        return try await aiClient.testConnection(config: aiConfig, apiKey: resolvedKey)
     }
 
     // MARK: - Transport Management
@@ -573,12 +685,14 @@ public final class AppState: ObservableObject {
         asrReadyNs = boundStartNs
 
         let mode = currentSessionMode
+        let engine = activeASREngine
+        currentSessionEngine = engine
         audioSessionTask = Task { [weak self] in
             guard let self else { return }
             await self.translator.reset()
             do {
                 try Task.checkCancellation()
-                try await self.speechEngine.startSession(locale: mode.sourceLocale) { [weak self] partial in
+                try await engine.startSession(locale: mode.sourceLocale) { [weak self] partial in
                     guard let self else { return }
                     let hasNonEmptyText = !partial.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     let speechToCharMs = hasNonEmptyText ? self.pcmBridge.markFirstCharIfNeeded() : 0
@@ -590,10 +704,10 @@ public final class AppState: ObservableObject {
 
                 for await chunk in stream {
                     if Task.isCancelled { break }
-                    await self.speechEngine.feedPCM16(chunk)
+                    await engine.feedPCM16(chunk)
                 }
             } catch is CancellationError {
-                await self.speechEngine.cancelSession()
+                await engine.cancelSession()
             } catch {
                 self.isRecordingSession = false
                 self.pcmBridge.endInputStream()
@@ -678,7 +792,9 @@ public final class AppState: ObservableObject {
         partialTranslationTask?.cancel()
         aiTask?.cancel()
         audioLevel = 0
-        await speechEngine.cancelSession()
+        let engine = currentSessionEngine ?? activeASREngine
+        currentSessionEngine = nil
+        await engine.cancelSession()
         textInjector.cancelSession()
         dismissHUD()
     }
@@ -694,9 +810,11 @@ public final class AppState: ObservableObject {
         audioSessionTask = nil
         partialTranslationTask?.cancel()
 
+        let engine = currentSessionEngine ?? activeASREngine
+        currentSessionEngine = nil
         let finalizedRaw: String
         do {
-            let engineFinal = try await speechEngine.finishSession()
+            let engineFinal = try await engine.finishSession()
             finalizedRaw = engineFinal.isEmpty ? currentRawText : engineFinal
         } catch {
             finalizedRaw = currentRawText
@@ -783,11 +901,11 @@ public final class AppState: ObservableObject {
         hudState = .aiProcessing(presetName: preset.name, rawText: rawText, streamedText: "")
 
         let configSnapshot = aiConfig
-        let keySnapshot = apiKey
         let shouldLiveStreamType = currentSessionLiveInject && preset.id != "bullets"
 
         aiTask = Task { [weak self] in
             guard let self else { return }
+            let keySnapshot = await self.loadAPIKeyNow()
             var accumulated = ""
             var abortedLiveBecauseMultiline = false
             var aiFirstTokenMs: Int?
@@ -903,7 +1021,7 @@ public final class AppState: ObservableObject {
         }
 
         let metrics = LatencyMetrics(
-            engineModeName: transcriberKind.shortName,
+            engineModeName: asrEngineKind.shortName,
             networkRttMs: rttMs,
             asrStartMs: asrStartMs,
             firstPcmMs: firstPcmMs,

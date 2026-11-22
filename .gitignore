@@ -2,6 +2,7 @@
 .DS_Store
 macos/.build/
 macos/build/
+macos/Vendor/
 .swiftpm/
 *.xcodeproj/
 *.xcworkspace/
