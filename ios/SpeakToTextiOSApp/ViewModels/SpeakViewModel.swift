@@ -57,8 +57,8 @@ public final class SpeakViewModel: ObservableObject {
 
     // MARK: - Voice Input & Echo State
     @Published public private(set) var recognitionLocation: RecognitionLocation
-    @Published public let isIOS26OrLater: Bool
-    @Published public let onDeviceCapabilityLabel: String
+    public let isIOS26OrLater: Bool
+    public let onDeviceCapabilityLabel: String
     @Published public var talkMode: TalkMode = .hold
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var isCancellingSwipe: Bool = false
