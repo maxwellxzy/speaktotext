@@ -30,6 +30,8 @@ public final class WiFiTCPServer: TransportServer {
 
     private var listener: NWListener?
     private var activeConnection: NWConnection?
+    private var startGeneration: UInt64 = 0
+    private var pendingRestartTask: Task<Void, Never>?
 
     public init(port: UInt16 = ProtocolConstants.defaultTCPPort, includePeerToPeer: Bool = false) {
         self.port = port
@@ -37,7 +39,50 @@ public final class WiFiTCPServer: TransportServer {
     }
 
     public func start() throws {
-        stop()
+        startGeneration &+= 1
+        let gen = startGeneration
+        pendingRestartTask?.cancel()
+        pendingRestartTask = nil
+
+        let previousListener = detachCurrentResources()
+        if let previousListener {
+            // `NWListener.cancel()` releases the bound TCP/AWDL port asynchronously.
+            // Wait for `.cancelled` (with a bounded timeout) before re-binding the same port to avoid EADDRINUSE.
+            var resumed = false
+            let triggerStart: @MainActor () -> Void = { [weak self] in
+                guard !resumed else { return }
+                resumed = true
+                guard let self, self.startGeneration == gen else { return }
+                do {
+                    try self.startFreshListener(generation: gen, remainingRetries: 3)
+                } catch {
+                    self.onEvent?(.error("Wi-Fi TCP 监听失败: \(error.localizedDescription)"))
+                }
+            }
+
+            previousListener.stateUpdateHandler = { state in
+                if case .cancelled = state {
+                    Task { @MainActor in
+                        // Give the kernel a tiny moment to complete AWDL/SO_REUSEPORT teardown.
+                        try? await Task.sleep(nanoseconds: 60_000_000)
+                        triggerStart()
+                    }
+                }
+            }
+            previousListener.newConnectionHandler = nil
+            previousListener.cancel()
+
+            pendingRestartTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                triggerStart()
+            }
+        } else {
+            try startFreshListener(generation: gen, remainingRetries: 3)
+        }
+    }
+
+    private func startFreshListener(generation: UInt64, remainingRetries: Int) throws {
+        guard startGeneration == generation else { return }
 
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
@@ -58,18 +103,40 @@ public final class WiFiTCPServer: TransportServer {
         let serviceName = Host.current().localizedName ?? "SpeakToText Mac"
         listener.service = NWListener.Service(name: serviceName, type: ProtocolConstants.bonjourServiceType)
 
-        listener.stateUpdateHandler = { [weak self] state in
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, let listener, self.listener === listener, self.startGeneration == generation else { return }
                 switch state {
                 case .ready:
                     self.isListening = true
-                    if let assignedPort = self.listener?.port?.rawValue {
+                    if let assignedPort = listener.port?.rawValue {
                         self.port = assignedPort
                     }
                 case .failed(let error):
                     self.isListening = false
-                    self.onEvent?(.error("Wi-Fi TCP 监听失败: \(error.localizedDescription)"))
+                    let isAddrInUse: Bool
+                    if case .posix(let code) = error, code == .EADDRINUSE {
+                        isAddrInUse = true
+                    } else {
+                        isAddrInUse = error.localizedDescription.localizedCaseInsensitiveContains("already in use")
+                    }
+                    if isAddrInUse && remainingRetries > 0 {
+                        listener.stateUpdateHandler = nil
+                        listener.newConnectionHandler = nil
+                        listener.cancel()
+                        self.listener = nil
+                        self.pendingRestartTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 200_000_000)
+                            guard let self, self.startGeneration == generation else { return }
+                            do {
+                                try self.startFreshListener(generation: generation, remainingRetries: remainingRetries - 1)
+                            } catch {
+                                self.onEvent?(.error("Wi-Fi TCP 监听失败: \(error.localizedDescription)"))
+                            }
+                        }
+                    } else {
+                        self.onEvent?(.error("Wi-Fi TCP 监听失败: \(error.localizedDescription)"))
+                    }
                 case .cancelled:
                     self.isListening = false
                 default:
@@ -78,9 +145,10 @@ public final class WiFiTCPServer: TransportServer {
             }
         }
 
-        listener.newConnectionHandler = { [weak self] connection in
+        listener.newConnectionHandler = { [weak self, weak listener] connection in
             Task { @MainActor [weak self] in
-                self?.acceptConnection(connection)
+                guard let self, let listener, self.listener === listener else { return }
+                self.acceptConnection(connection)
             }
         }
 
@@ -89,13 +157,28 @@ public final class WiFiTCPServer: TransportServer {
     }
 
     public func stop() {
-        activeConnection?.cancel()
-        activeConnection = nil
+        startGeneration &+= 1
+        pendingRestartTask?.cancel()
+        pendingRestartTask = nil
+        if let oldListener = detachCurrentResources() {
+            oldListener.stateUpdateHandler = nil
+            oldListener.newConnectionHandler = nil
+            oldListener.cancel()
+        }
+    }
+
+    private func detachCurrentResources() -> NWListener? {
+        if let conn = activeConnection {
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+            activeConnection = nil
+        }
         activeDeviceName = nil
-        listener?.cancel()
+        let oldListener = listener
         listener = nil
         isListening = false
         stateLock.withLock { receiveCodec.reset() }
+        return oldListener
     }
 
     public func send(type: MsgType, payload: Data = Data()) {
