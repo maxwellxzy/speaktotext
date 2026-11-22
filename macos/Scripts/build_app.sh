@@ -3,8 +3,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-VENDOR_LIB_DIR="$MACOS_DIR/Vendor/sherpa-onnx/lib"
-BUILD_DIR="$MACOS_DIR/build"
+ARCH="${ARCH:-arm64}"
+SWIFT_BUILD_ARGS=(--arch "$ARCH")
+if [[ "$ARCH" == "arm64" ]]; then
+  VENDOR_DIR="$MACOS_DIR/Vendor/sherpa-onnx"
+  BUILD_DIR="$MACOS_DIR/build"
+else
+  # Intel build: separate x64 sherpa dylibs and SwiftPM scratch dir so the arm64 setup is untouched.
+  VENDOR_DIR="$MACOS_DIR/Vendor/sherpa-onnx-$ARCH"
+  BUILD_DIR="$MACOS_DIR/build/$ARCH"
+  SWIFT_BUILD_ARGS+=(--scratch-path "$MACOS_DIR/.build-$ARCH")
+  export SHERPA_VENDOR_DIR="$VENDOR_DIR"
+fi
+VENDOR_LIB_DIR="$VENDOR_DIR/lib"
 APP_BUNDLE="$BUILD_DIR/SpeakToText.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_BIN_DIR="$CONTENTS_DIR/MacOS"
@@ -23,15 +34,26 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
 fi
 
 if [[ ! -f "$VENDOR_LIB_DIR/libsherpa-onnx-c-api.dylib" || ! -f "$VENDOR_LIB_DIR/libonnxruntime.dylib" ]]; then
-  echo "==> Vendor sherpa-onnx dylibs missing; running setup_sherpa.sh..."
-  "$SCRIPT_DIR/setup_sherpa.sh"
+  if [[ "$ARCH" == "arm64" ]]; then
+    echo "==> Vendor sherpa-onnx dylibs missing; running setup_sherpa.sh..."
+    "$SCRIPT_DIR/setup_sherpa.sh"
+  else
+    echo "==> Downloading sherpa-onnx v2.0.2 osx-x64 dylibs into $VENDOR_DIR..."
+    SHERPA_ARCHIVE="sherpa-onnx-v2.0.2-osx-x64-shared-no-tts-lib"
+    TMP_DIR="$(mktemp -d)"
+    curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/$SHERPA_ARCHIVE.tar.bz2" | tar -xj -C "$TMP_DIR"
+    mkdir -p "$VENDOR_LIB_DIR" "$VENDOR_DIR/include/sherpa-onnx/c-api"
+    cp "$TMP_DIR/$SHERPA_ARCHIVE/lib/libsherpa-onnx-c-api.dylib" "$TMP_DIR/$SHERPA_ARCHIVE/lib/libonnxruntime.dylib" "$VENDOR_LIB_DIR/"
+    curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.2/sherpa-onnx/c-api/c-api.h" -o "$VENDOR_DIR/include/sherpa-onnx/c-api/c-api.h"
+    rm -rf "$TMP_DIR"
+  fi
 fi
 
-echo "==> Building SpeakToText (arm64, configuration=$CONFIGURATION)..."
+echo "==> Building SpeakToText ($ARCH, configuration=$CONFIGURATION)..."
 cd "$MACOS_DIR"
-swift build --arch arm64 -c "$CONFIGURATION" --product SpeakToText
+swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIGURATION" --product SpeakToText
 
-BIN_PATH="$(swift build --arch arm64 -c "$CONFIGURATION" --show-bin-path)/SpeakToText"
+BIN_PATH="$(swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIGURATION" --show-bin-path)/SpeakToText"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: built binary not found at $BIN_PATH" >&2
   exit 1

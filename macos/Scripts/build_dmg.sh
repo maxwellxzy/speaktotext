@@ -4,13 +4,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_DIR="$MACOS_DIR/build"
+ARCH="${ARCH:-arm64}"
+export ARCH
+if [[ "$ARCH" == "arm64" ]]; then BUILD_DIR="$MACOS_DIR/build"; else BUILD_DIR="$MACOS_DIR/build/$ARCH"; fi
 APP_BUNDLE="$BUILD_DIR/SpeakToText.app"
 
 "$SCRIPT_DIR/build_app.sh"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")"
-DMG_PATH="$BUILD_DIR/SpeakToText-${VERSION}-macOS-arm64.dmg"
+DMG_PATH="$BUILD_DIR/SpeakToText-${VERSION}-macOS-${ARCH}.dmg"
 STAGING_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGING_DIR"' EXIT
 

@@ -3,8 +3,10 @@ import Foundation
 import PackageDescription
 
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
-let sherpaInclude = "\(packageDir)/Vendor/sherpa-onnx/include"
-let sherpaLib = "\(packageDir)/Vendor/sherpa-onnx/lib"
+// SHERPA_VENDOR_DIR lets build_app.sh point an x86_64 build at x64 dylibs.
+let sherpaVendor = ProcessInfo.processInfo.environment["SHERPA_VENDOR_DIR"] ?? "\(packageDir)/Vendor/sherpa-onnx"
+let sherpaInclude = "\(sherpaVendor)/include"
+let sherpaLib = "\(sherpaVendor)/lib"
 
 let package = Package(
     name: "SpeakToText",

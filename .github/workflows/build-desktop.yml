@@ -147,14 +147,24 @@ jobs:
           cp "$RUNNER_TEMP/$A/lib/libsherpa-onnx-c-api.dylib" "$RUNNER_TEMP/$A/lib/libonnxruntime.dylib" Vendor/sherpa-onnx/lib/
           curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$V/sherpa-onnx/c-api/c-api.h" -o Vendor/sherpa-onnx/include/sherpa-onnx/c-api/c-api.h
 
+      # SherpaParaformerEngineTests need locally installed models and dev-machine WAV fixtures.
       - name: Run unit tests
-        run: swift test
+        run: swift test --skip SherpaParaformerEngineTests
 
-      - name: Build DMG
+      - name: Build DMG (Apple Silicon)
         run: Scripts/build_dmg.sh
 
-      - name: Upload macOS artifact
+      - name: Build DMG (Intel)
+        run: ARCH=x86_64 Scripts/build_dmg.sh
+
+      - name: Upload macOS Apple Silicon artifact
         uses: actions/upload-artifact@v4
         with:
           name: SpeakToText-macOS-arm64
           path: macos/build/SpeakToText-*-macOS-arm64.dmg
+
+      - name: Upload macOS Intel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeakToText-macOS-x86_64
+          path: macos/build/x86_64/SpeakToText-*-macOS-x86_64.dmg
